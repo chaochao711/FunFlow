@@ -1,7 +1,7 @@
 // src/views/ArchivePage.tsx — 归档视图（按时间桶分组）
 
 import { useState } from 'react';
-import { Archive, ArrowLeft, Settings, Trash2 } from 'lucide-react';
+import { Archive, ArrowLeft, Trash2 } from 'lucide-react';
 import { useTaskStore } from '../store/useTaskStore';
 import { groupByTimeBucket, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER } from '../utils/dateUtils';
 import AppHeader from '../components/AppHeader';
@@ -9,12 +9,7 @@ import Sidebar from '../components/Sidebar';
 import TaskCard from '../components/TaskCard';
 import TaskDetailDrawer from '../components/TaskDetailDrawer';
 
-interface ArchivePageProps {
-  isDark: boolean;
-  onToggleTheme: () => void;
-}
-
-export default function ArchivePage({ isDark, onToggleTheme }: ArchivePageProps) {
+export default function ArchivePage() {
   const {
     tasks,
     tags,
@@ -24,7 +19,6 @@ export default function ArchivePage({ isDark, onToggleTheme }: ArchivePageProps)
     setSelectedTask,
     setShowTrash,
     archiveSettings,
-    updateArchiveSettings,
     unarchiveTask,
     deleteTask,
   } = useTaskStore();
@@ -53,7 +47,7 @@ export default function ArchivePage({ isDark, onToggleTheme }: ArchivePageProps)
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-950 dark:to-zinc-900 transition-colors duration-300">
-      <AppHeader isDark={isDark} onToggleTheme={onToggleTheme} onToggleSidebar={toggleSidebar} />
+      <AppHeader onToggleSidebar={toggleSidebar} />
 
       <div className="flex">
         <Sidebar
@@ -98,19 +92,6 @@ export default function ArchivePage({ isDark, onToggleTheme }: ArchivePageProps)
 
                   <div className="text-sm text-zinc-500 dark:text-zinc-400">
                     已归档: {archivedTasks.length}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Settings size={14} className="text-zinc-400" />
-                    <label className="text-sm text-zinc-600 dark:text-zinc-400 flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={archiveSettings.enabled}
-                        onChange={() => updateArchiveSettings({ enabled: !archiveSettings.enabled })}
-                        className="rounded"
-                      />
-                      自动归档（{archiveSettings.autoArchiveDays}天前完成的任务）
-                    </label>
                   </div>
                 </div>
               </div>

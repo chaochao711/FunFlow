@@ -1,7 +1,7 @@
 // src/services/syncService.ts — 云同步
 
 import { supabase } from './supabase';
-import { Task, Tag, Person } from '../store/useTaskStore';
+import { Task, Tag, Person, ArchiveSettings } from '../store/useTaskStore';
 import { useSyncStore } from '../store/useSyncStore';
 
 export const TRASH_RETENTION_DAYS = 7;
@@ -370,3 +370,43 @@ export async function loadPeopleFromCloud(userId: string): Promise<Person[]> {
   return (data || []).map(dbPersonToApp);
 }
 
+// ========== 归档设置同步 ==========
+
+/** 从云端加载归档设置 */
+export async function loadArchiveSettingsFromCloud(userId: string): Promise<(Pick<ArchiveSettings, 'enabled' | 'autoArchiveDays' | '_updatedAt'>) | null> {
+  const { data, error } = await supabase
+    .from('user_settings')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  return {
+    enabled: data.auto_archive_enabled ?? true,
+    autoArchiveDays: data.auto_archive_days ?? 7,
+    _updatedAt: data.updated_at,
+  };
+}
+
+/** 同步归档设置到云端 */
+let _lastSettingsKey: string | null = null;
+
+export async function syncArchiveSettingsToCloud(userId: string, settings: ArchiveSettings) {
+  const key = JSON.stringify({ e: settings.enabled, d: settings.autoArchiveDays });
+  if (key === _lastSettingsKey) return; // 无变更，跳过
+
+  try {
+    await supabase
+      .from('user_settings')
+      .upsert({
+        user_id: userId,
+        auto_archive_enabled: settings.enabled,
+        auto_archive_days: settings.autoArchiveDays,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' });
+    _lastSettingsKey = key;
+  } catch (err) {
+    console.warn('同步归档设置失败:', err);
+  }
+}

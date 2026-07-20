@@ -7,7 +7,7 @@ import { useTaskStore, Person } from './store/useTaskStore';
 import { useEventStore } from './store/useEventStore';
 import { useSyncStore } from './store/useSyncStore';
 import { setPersistUserId } from './store/persistStorage';
-import { loadTasksFromCloud, loadTagsFromCloud, loadPeopleFromCloud, loadTrashFromCloud, syncTasksToCloud, syncTagsToCloud, syncPeopleToCloud } from './services/syncService';
+import { loadTasksFromCloud, loadTagsFromCloud, loadPeopleFromCloud, loadTrashFromCloud, loadArchiveSettingsFromCloud, syncTasksToCloud, syncTagsToCloud, syncPeopleToCloud, syncArchiveSettingsToCloud } from './services/syncService';
 import { loadEventsFromCloud, syncEventsToCloud } from './services/eventSyncService';
 import { recoverInvalidTags } from './utils/recoverInvalidTags';
 import { subscribeToRealtime } from './services/realtimeSync';
@@ -26,12 +26,12 @@ function App() {
     setTasks,
     setTags,
     setPeople,
+    archiveSettings,
   } = useTaskStore();
   const { events, setEvents } = useEventStore();
 
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [isDark, setIsDark] = useState(false);
 
   // ========== 认证 + 数据加载 ==========
   useEffect(() => {
@@ -167,6 +167,24 @@ function App() {
         console.warn('加载云端回收站失败:', err);
       }
 
+      // 加载云端归档设置
+      try {
+        const cloudSettings = await loadArchiveSettingsFromCloud(userId);
+        if (cloudSettings) {
+          const local = useTaskStore.getState().archiveSettings;
+          // 以 updatedAt 仲裁
+          if (!local._updatedAt || (cloudSettings._updatedAt ?? '') >= local._updatedAt) {
+            useTaskStore.getState().updateArchiveSettings({
+              enabled: cloudSettings.enabled,
+              autoArchiveDays: cloudSettings.autoArchiveDays,
+              _updatedAt: cloudSettings._updatedAt,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('加载云端归档设置失败:', err);
+      }
+
       // People 合并：同 updatedAt 仲裁
       const localPeople = useTaskStore.getState().people;
       const peopleMap = new Map(localPeople.map(p => [p.id, p]));
@@ -216,13 +234,14 @@ function App() {
           syncTagsToCloud(session.user.id, tags),
           syncPeopleToCloud(session.user.id, people),
           syncEventsToCloud(session.user.id, events),
+          syncArchiveSettingsToCloud(session.user.id, archiveSettings),
         ]);
       } catch (err) {
         console.error('同步失败:', err);
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [tasks, tags, people, events, session]);
+  }, [tasks, tags, people, events, archiveSettings, session]);
 
   // ========== Realtime 多标签页/多设备实时同步 ==========
   useEffect(() => {
@@ -230,31 +249,6 @@ function App() {
     const unsubscribe = subscribeToRealtime(session.user.id);
     return unsubscribe;
   }, [session?.user?.id]);
-
-  // ========== 主题初始化 ==========
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const shouldBeDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
-    setIsDark(shouldBeDark);
-    if (shouldBeDark) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    const newIsDark = !isDark;
-    setIsDark(newIsDark);
-    if (newIsDark) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
-    }
-  };
 
   // ========== 加载中 ==========
   if (loading) {
@@ -275,14 +269,14 @@ function App() {
 
   // ========== 三视图路由 ==========
   if (showTrash) {
-    return <TrashPage isDark={isDark} onToggleTheme={toggleTheme} />;
+    return <TrashPage />;
   }
 
   if (showArchived) {
-    return <ArchivePage isDark={isDark} onToggleTheme={toggleTheme} />;
+    return <ArchivePage />;
   }
 
-  return <MainPage isDark={isDark} onToggleTheme={toggleTheme} />;
+  return <MainPage />;
 }
 
 export default App;

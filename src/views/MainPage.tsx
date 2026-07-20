@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import {
-  Plus, Search, Sun, Moon, Sparkles, Filter, X,
+  Plus, Search, Sparkles, Filter, X,
   Archive, Trash2, Menu, Settings
 } from 'lucide-react';
 import { useTaskStore, Tag } from '../store/useTaskStore';
@@ -19,12 +19,7 @@ import TimelineView from '../components/TimelineView';
 import UserMenu from '../components/UserMenu';
 import CreateEventModal from '../components/CreateEventModal';
 
-interface MainPageProps {
-  isDark: boolean;
-  onToggleTheme: () => void;
-}
-
-export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
+export default function MainPage() {
   const {
     tasks,
     tags,
@@ -37,6 +32,8 @@ export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
     setShowTrash,
     archiveTask,
     deleteTask,
+    archiveSettings,
+    updateArchiveSettings,
   } = useTaskStore();
   const { addEvent, events: allEvents, toggleEventComplete, updateEvent, getEventsByTask } = useEventStore();
 
@@ -62,9 +59,6 @@ export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
   const [eventTaskId, setEventTaskId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [editEvent, setEditEvent] = useState<TaskEvent | null>(null);
-
-  const eventHoverDelay = useTaskStore(s => s.eventHoverDelay);
-  const setEventHoverDelay = useTaskStore(s => s.setEventHoverDelay);
 
   const activeTasks = tasks.filter(t => !t.archived && !t.deleted);
 
@@ -267,7 +261,7 @@ export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-950 dark:to-zinc-900 transition-colors duration-300">
       {/* 主视图头部 */}
-      <header className="sticky top-0 z-30 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-lg border-b border-zinc-200 dark:border-zinc-800 h-14 flex items-center">
+      <header className="sticky top-0 z-30 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-lg border-b border-zinc-200 dark:border-zinc-800 h-[66px] flex items-center">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 w-full">
           {/* 左侧：菜单按钮 + Logo */}
           <div className="flex items-center gap-3">
@@ -309,14 +303,8 @@ export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
             </button>
           </div>
 
-          {/* 右侧：主题切换 + 新建任务 + 用户菜单 */}
+          {/* 右侧：新建任务 + 设置 + 用户菜单 */}
           <div className="flex items-center gap-2">
-            <button
-              onClick={onToggleTheme}
-              className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl transition-colors"
-            >
-              {isDark ? <Sun size={18} className="text-yellow-500" /> : <Moon size={18} className="text-zinc-700" />}
-            </button>
             <button
               onClick={() => setShowAddModal(true)}
               className="flex items-center gap-2 bg-gradient-to-r from-violet-500 to-purple-500 text-white px-4 py-2 rounded-xl font-medium hover:opacity-90 transition-all active:scale-95"
@@ -706,23 +694,52 @@ export default function MainPage({ isDark, onToggleTheme }: MainPageProps) {
                   </button>
                 </div>
 
+                {/* 云端同步设置 */}
                 <div className="mb-4">
-                  <label className="text-sm text-zinc-600 dark:text-zinc-400 block mb-2">
-                    ⏱️ 事件悬停延迟: {(eventHoverDelay / 1000).toFixed(1)} 秒
+                  <h4 className="text-xs font-semibold text-violet-500 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                    <span className="w-1 h-3 rounded-full bg-violet-500" /> 云端同步
+                  </h4>
+
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-sm text-zinc-600 dark:text-zinc-400">📦 自动归档</span>
+                    <input
+                      type="checkbox"
+                      checked={archiveSettings.enabled}
+                      onChange={() => updateArchiveSettings({ enabled: !archiveSettings.enabled })}
+                      className="rounded accent-violet-500 w-4 h-4"
+                    />
                   </label>
-                  <input
-                    type="range"
-                    min="100"
-                    max="5000"
-                    step="100"
-                    value={eventHoverDelay}
-                    onChange={(e) => setEventHoverDelay(Number(e.target.value))}
-                    className="w-full accent-violet-500"
-                  />
-                  <div className="flex justify-between text-xs text-zinc-400 mt-1">
-                    <span>0.5s</span>
-                    <span>5s</span>
-                  </div>
+
+                  {archiveSettings.enabled && (
+                    <div className="mt-3">
+                      <label className="text-sm text-zinc-600 dark:text-zinc-400 block mb-2">
+                        ⏱️ 已完成 {archiveSettings.autoArchiveDays} 天后自动归档
+                      </label>
+                      <input
+                        type="range"
+                        min="1"
+                        max="30"
+                        step="1"
+                        value={archiveSettings.autoArchiveDays}
+                        onChange={(e) => updateArchiveSettings({ autoArchiveDays: Number(e.target.value) })}
+                        className="w-full accent-violet-500"
+                      />
+                      <div className="flex justify-between text-xs text-zinc-400 mt-1">
+                        <span>1天</span>
+                        <span>30天</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 本地设置 */}
+                <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4 mb-4">
+                  <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                    <span className="w-1 h-3 rounded-full bg-zinc-300 dark:bg-zinc-600" /> 本地
+                  </h4>
+                  <p className="text-sm text-zinc-400 text-center py-2">
+                    暂无本地设置项
+                  </p>
                 </div>
 
                 <button

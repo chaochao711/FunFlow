@@ -182,26 +182,20 @@ export default function Sidebar({ selectedTags, onTagToggle, onClearTags, select
     <motion.div
       animate={{ width: sidebarOpen ? 288 : 64 }}
       transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-      className="fixed left-0 top-14 bottom-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm border-r border-zinc-200 dark:border-zinc-800 z-30 overflow-hidden"
+      className="fixed left-0 top-[66px] bottom-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm border-r border-zinc-200 dark:border-zinc-800 z-30 overflow-hidden"
     >
-      {/* 折叠/展开按钮 */}
-      <div className={sidebarOpen ? 'flex justify-end pt-3 pr-2' : 'flex justify-center pt-3'}>
-        <button onClick={toggleSidebar} className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
-          {sidebarOpen ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-        </button>
-      </div>
-
       <AnimatePresence>
-        {sidebarOpen && (
+        {sidebarOpen ? (
           <motion.div
+            key="open"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.12 }}
-            className="overflow-y-auto h-[calc(100%-40px)]"
+            className="flex flex-col h-full min-w-[272px]"
           >
-            {/* Tab 切换 */}
-            <div className="sticky top-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm border-b border-zinc-200 dark:border-zinc-800 z-10 flex relative">
+            {/* Tab 切换（折叠按钮在行内右侧） */}
+            <div className="sticky top-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm border-b border-zinc-200 dark:border-zinc-800 z-10 flex relative flex-shrink-0">
               <button
                 onClick={() => setActiveTab('tags')}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-3 text-sm font-medium transition-colors ${
@@ -222,9 +216,16 @@ export default function Sidebar({ selectedTags, onTagToggle, onClearTags, select
               >
                 <Users size={14} /> 人员
               </button>
+              <button
+                onClick={toggleSidebar}
+                className="py-3 px-3 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex-shrink-0"
+                title="折叠侧边栏"
+              >
+                <ChevronLeft size={14} />
+              </button>
             </div>
 
-            <div className="p-4">
+            <div className="flex-1 overflow-y-auto p-4">
               {/* ===== 标签面板 ===== */}
               {activeTab === 'tags' && (
                 <>
@@ -287,6 +288,19 @@ export default function Sidebar({ selectedTags, onTagToggle, onClearTags, select
                 </>
               )}
             </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="closed"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            className="flex justify-center pt-3"
+          >
+            <button onClick={toggleSidebar} className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+              <ChevronRight size={14} />
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

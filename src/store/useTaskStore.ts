@@ -52,6 +52,7 @@ export interface Person {
 export interface ArchiveSettings {
   autoArchiveDays: number;
   enabled: boolean;
+  _updatedAt?: string; // 云端同步仲裁时间戳
 }
 
 interface TaskStore {
@@ -97,8 +98,7 @@ interface TaskStore {
   setShowArchived: (show: boolean) => void;
   setShowTrash: (show: boolean) => void;
   updateArchiveSettings: (settings: Partial<ArchiveSettings>) => void;
-  setEventHoverDelay: (delay: number) => void;
-  
+
   // 云同步
   setTasks: (tasks: Task[]) => void;
   setTags: (tags: Tag[]) => void;
@@ -129,7 +129,7 @@ export const useTaskStore = create<TaskStore>()(
         autoArchiveDays: 7,
         enabled: true,
       },
-      eventHoverDelay: 2000,
+      eventHoverDelay: 300,
       
       // ========== Task Actions ==========
 
@@ -567,8 +567,6 @@ export const useTaskStore = create<TaskStore>()(
           archiveSettings: { ...state.archiveSettings, ...settings }
         })),
 
-      setEventHoverDelay: (delay) => set({ eventHoverDelay: delay }),
-      
       // ========== 云同步 Actions ==========
       
       setTasks: (tasks) => set({ tasks }),

@@ -14,11 +14,6 @@ import TaskDetailDrawer from '../components/TaskDetailDrawer';
 
 const TRASH_RETENTION_DAYS = 7;
 
-interface TrashPageProps {
-  isDark: boolean;
-  onToggleTheme: () => void;
-}
-
 /** 计算剩余保留天数 */
 function getRemainingDays(deletedAt: string): number {
   const deleted = new Date(deletedAt);
@@ -28,7 +23,7 @@ function getRemainingDays(deletedAt: string): number {
   return Math.max(0, remaining);
 }
 
-export default function TrashPage({ isDark, onToggleTheme }: TrashPageProps) {
+export default function TrashPage() {
   const {
     tasks,
     tags,
@@ -83,7 +78,7 @@ export default function TrashPage({ isDark, onToggleTheme }: TrashPageProps) {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-950 dark:to-zinc-900 transition-colors duration-300">
-      <AppHeader isDark={isDark} onToggleTheme={onToggleTheme} onToggleSidebar={toggleSidebar} />
+      <AppHeader onToggleSidebar={toggleSidebar} />
 
       <div className="flex">
         <Sidebar

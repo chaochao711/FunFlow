@@ -88,7 +88,7 @@ export default function TaskCard({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const deleteResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const eventHoverDelay = useTaskStore(s => s.eventHoverDelay);
+  const eventHoverDelay = 300;
   const { reorderEvents } = useEventStore();
 
   const handleReorder = useCallback((orderedIds: string[]) => {
