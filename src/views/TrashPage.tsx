@@ -7,7 +7,8 @@ import { supabase } from '../services/supabase';
 import { loadTrashFromCloud } from '../services/syncService';
 import { useTaskStore } from '../store/useTaskStore';
 import { getTagDisplay, getTagColorClass } from '../utils/tagUtils';
-import { groupByTimeBucket, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER, getRemainingDayBucket, REMAINING_BUCKET_ORDER } from '../utils/dateUtils';
+import { groupByTimeBucket, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER } from '../utils/dateUtils';
+import RichTextRenderer from '../components/RichTextRenderer';
 import AppHeader from '../components/AppHeader';
 import Sidebar from '../components/Sidebar';
 import TaskDetailDrawer from '../components/TaskDetailDrawer';
@@ -176,8 +177,6 @@ export default function TrashPage() {
                               const isOverdue = task.dueDate && task.dueDate < new Date().toISOString().split('T')[0];
                               const remaining = task.deletedAt ? getRemainingDays(task.deletedAt) : TRASH_RETENTION_DAYS;
                               const isExpiringSoon = remaining <= 2;
-                              const dayBucket = getRemainingDayBucket(remaining);
-
                               return (
                                 <motion.div
                                   key={task.id}
@@ -204,14 +203,14 @@ export default function TrashPage() {
                                             : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
                                         }`}>
                                           <Clock size={10} />
-                                          {remaining === 0 ? `即将清理（${dayBucket}）` : `剩余 ${remaining} 天（${dayBucket}）`}
+                                          {remaining === 0 ? `即将清理` : `剩余 ${remaining} 天`}
                                         </span>
                                       </div>
 
                                       {task.description && (
-                                        <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                                          {task.description}
-                                        </p>
+                                        <div className="mt-1">
+                                          <RichTextRenderer html={task.description} compact truncate />
+                                        </div>
                                       )}
 
                                       <div className="flex items-center gap-3 mt-3 flex-wrap">

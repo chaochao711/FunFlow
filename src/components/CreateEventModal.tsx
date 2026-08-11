@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle, Lightbulb, StickyNote, Flag } from 'lucide-react';
 import { TaskEvent } from '../store/useEventStore';
+import RichTextEditor from './RichTextEditor';
 
 interface CreateEventModalProps {
   isOpen: boolean;
@@ -40,11 +41,14 @@ export default function CreateEventModal({
   const [content, setContent] = useState('');
   const [taskId, setTaskId] = useState(initialTaskId || '');
   const [estimatedTime, setEstimatedTime] = useState('');
+  const [openKey, setOpenKey] = useState(0);
 
   const isEdit = mode === 'edit' && editEvent;
 
   useEffect(() => {
     if (isOpen) {
+      // 每次打开时递增 key，强制 RichTextEditor 重建，避免残留旧内容
+      setOpenKey(prev => prev + 1);
       if (isEdit && editEvent) {
         setType(editEvent.type);
         setContent(editEvent.content);
@@ -60,7 +64,9 @@ export default function CreateEventModal({
   }, [isOpen, isEdit, editEvent, defaultType, initialTaskId]);
 
   const handleSubmit = () => {
-    if (!content.trim()) return;
+    // 去除 HTML 标签后检查是否有内容
+    const textContent = content.replace(/<[^>]*>/g, '').trim();
+    if (!textContent) return;
     if (!taskId) return;
 
     if (isEdit && editEvent && onUpdate) {
@@ -96,7 +102,7 @@ export default function CreateEventModal({
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 20 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-96 max-w-[90vw] shadow-2xl pointer-events-auto"
+              className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-[404px] max-w-[90vw] shadow-2xl pointer-events-auto"
             >
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-bold text-lg text-zinc-900 dark:text-white">
@@ -140,14 +146,15 @@ export default function CreateEventModal({
               </div>
 
               {/* 内容 */}
-              <textarea
-                placeholder={type === 'completion' ? '完成节点描述...' : '事件内容...'}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                rows={8}
-                className="w-full p-3 border border-zinc-200 dark:border-zinc-700 rounded-xl mb-4 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white resize-none focus:outline-none focus:ring-2 focus:ring-violet-500"
-                autoFocus
-              />
+              <div className="mb-4">
+                <RichTextEditor
+                  key={openKey}
+                  content={content}
+                  onChange={(html, _text) => setContent(html)}
+                  placeholder={type === 'completion' ? '完成节点描述...' : '事件内容...'}
+                  minHeight="200px"
+                />
+              </div>
 
               {/* completion 类型：预计完成时间（仅完成节点可选） */}
               {type === 'completion' && (
@@ -173,7 +180,7 @@ export default function CreateEventModal({
                 </button>
                 <button
                   onClick={handleSubmit}
-                  disabled={!content.trim() || !taskId}
+                  disabled={!content.replace(/<[^>]*>/g, '').trim() || !taskId}
                   className="flex-1 py-2 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-xl font-medium hover:opacity-90 transition-all disabled:opacity-50"
                 >
                   {isEdit ? '保存' : type === 'completion' ? '创建完成节点' : '创建事件'}

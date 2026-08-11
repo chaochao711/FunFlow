@@ -585,7 +585,7 @@ export default function MainPage() {
                               e => e.taskId === task.id && e.type === 'completion' && !e.completed
                             );
                             if (incompleteSubs.length > 0) {
-                              if (!confirm(`还有 ${incompleteSubs.length} 个完成节点未完成：\n${incompleteSubs.map(e => `· ${e.content}`).join('\n')}\n\n确定要标记为完成吗？`)) {
+                              if (!confirm(`还有 ${incompleteSubs.length} 个完成节点未完成：\n${incompleteSubs.map(e => `· ${e.content.replace(/<[^>]*>/g, '')}`).join('\n')}\n\n确定要标记为完成吗？`)) {
                                 return;
                               }
                             }

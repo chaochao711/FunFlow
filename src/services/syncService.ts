@@ -13,6 +13,7 @@ export function dbTaskToApp(item: any): Task {
     id: item.task_id,
     title: item.title,
     description: item.description,
+    startDate: item.start_date,
     dueDate: item.due_date,
     priority: item.priority,
     status: item.status,
@@ -26,6 +27,10 @@ export function dbTaskToApp(item: any): Task {
     deletedAt: item.deleted_at,
     createdBy: item.created_by,
     assignedTo: item.assigned_to,
+    groupId: item.group_id,
+    groupOrder: item.group_order,
+    delayUntil: item.delay_until,
+    remindAt: item.remind_at,
   };
 }
 
@@ -88,6 +93,7 @@ export async function syncTasksToCloud(userId: string, tasks: Task[]) {
         task_id: task.id,
         title: task.title,
         description: task.description,
+        start_date: task.startDate,
         due_date: task.dueDate,
         priority: task.priority,
         status: task.status,
@@ -101,6 +107,10 @@ export async function syncTasksToCloud(userId: string, tasks: Task[]) {
         deleted_at: task.deletedAt,
         created_by: task.createdBy,
         assigned_to: task.assignedTo,
+        group_id: task.groupId,
+        group_order: task.groupOrder,
+        delay_until: task.delayUntil,
+        remind_at: task.remindAt,
       };
 
       const { error } = await supabase

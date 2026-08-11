@@ -184,7 +184,7 @@ export default function Sidebar({ selectedTags, onTagToggle, onClearTags, select
       transition={{ type: 'spring', stiffness: 400, damping: 30 }}
       className="fixed left-0 top-[66px] bottom-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm border-r border-zinc-200 dark:border-zinc-800 z-30 overflow-hidden"
     >
-      <AnimatePresence>
+      <AnimatePresence mode="wait">
         {sidebarOpen ? (
           <motion.div
             key="open"

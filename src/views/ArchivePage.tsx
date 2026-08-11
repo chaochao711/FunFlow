@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Archive, ArrowLeft, Trash2 } from 'lucide-react';
 import { useTaskStore } from '../store/useTaskStore';
-import { groupByTimeBucket, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER } from '../utils/dateUtils';
+import { groupByTimeBucket, groupEarlierByYearMonth, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER } from '../utils/dateUtils';
 import AppHeader from '../components/AppHeader';
 import Sidebar from '../components/Sidebar';
 import TaskCard from '../components/TaskCard';
@@ -114,41 +114,86 @@ export default function ArchivePage() {
               <div className="space-y-6">
                 {(() => {
                   const groups = groupByTimeBucket(archivedTasks, t => t.archivedAt || t.updatedAt);
-                  return TIME_BUCKET_ORDER.map(bucket => {
-                    const items = groups.get(bucket);
-                    if (!items || items.length === 0) return null;
-                    return (
-                      <div key={bucket}>
-                        <div className="flex items-center gap-2 mb-3">
-                          <span className="text-xs font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-                            {TIME_BUCKET_LABELS[bucket]}
-                          </span>
-                          <span className="text-xs text-zinc-400">({items.length})</span>
-                          <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                  // 近期待显示的时间桶（today / yesterday / thisWeek / thisMonth）
+                  const recentBuckets = ['today', 'yesterday', 'thisWeek', 'thisMonth'] as const;
+                  const earlierItems = groups.get('earlier') || [];
+                  const earlierGroups = earlierItems.length > 0
+                    ? groupEarlierByYearMonth(earlierItems, t => t.archivedAt || t.updatedAt)
+                    : new Map<string, typeof archivedTasks>();
+
+                  return (
+                    <>
+                      {/* 近期分组：今天/昨天/本周/本月 */}
+                      {recentBuckets.map(bucket => {
+                        const items = groups.get(bucket);
+                        if (!items || items.length === 0) return null;
+                        return (
+                          <div key={bucket}>
+                            <div className="flex items-center gap-2 mb-3">
+                              <span className="text-xs font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
+                                {TIME_BUCKET_LABELS[bucket]}
+                              </span>
+                              <span className="text-xs text-zinc-400">({items.length})</span>
+                              <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                            </div>
+                            <div className="space-y-3">
+                              {items.map(task => (
+                                <TaskCard
+                                  key={task.id}
+                                  task={task}
+                                  tags={tags}
+                                  onEdit={() => setSelectedTask(task.id)}
+                                  onStatusChange={(status) => {
+                                    useTaskStore.getState().updateTask(task.id, { status });
+                                  }}
+                                  onPriorityChange={(priority) => {
+                                    useTaskStore.getState().updateTask(task.id, { priority });
+                                  }}
+                                  onArchive={() => handleDeleteFromArchive(task.id)}
+                                  onDelete={() => handleDeleteFromArchive(task.id)}
+                                  onRestore={() => handleRestoreFromArchive(task.id)}
+                                  isArchivedView={true}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* 更早的分组：按 YYYY-MM 显示 */}
+                      {Array.from(earlierGroups.entries()).map(([yearMonth, items]) => (
+                        <div key={yearMonth}>
+                          <div className="flex items-center gap-2 mb-3">
+                            <span className="text-xs font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
+                              {yearMonth}
+                            </span>
+                            <span className="text-xs text-zinc-400">({items.length})</span>
+                            <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                          </div>
+                          <div className="space-y-3">
+                            {items.map(task => (
+                              <TaskCard
+                                key={task.id}
+                                task={task}
+                                tags={tags}
+                                onEdit={() => setSelectedTask(task.id)}
+                                onStatusChange={(status) => {
+                                  useTaskStore.getState().updateTask(task.id, { status });
+                                }}
+                                onPriorityChange={(priority) => {
+                                  useTaskStore.getState().updateTask(task.id, { priority });
+                                }}
+                                onArchive={() => handleDeleteFromArchive(task.id)}
+                                onDelete={() => handleDeleteFromArchive(task.id)}
+                                onRestore={() => handleRestoreFromArchive(task.id)}
+                                isArchivedView={true}
+                              />
+                            ))}
+                          </div>
                         </div>
-                        <div className="space-y-3">
-                          {items.map(task => (
-                            <TaskCard
-                              key={task.id}
-                              task={task}
-                              tags={tags}
-                              onEdit={() => setSelectedTask(task.id)}
-                              onStatusChange={(status) => {
-                                useTaskStore.getState().updateTask(task.id, { status });
-                              }}
-                              onPriorityChange={(priority) => {
-                                useTaskStore.getState().updateTask(task.id, { priority });
-                              }}
-                              onArchive={() => handleDeleteFromArchive(task.id)}
-                              onDelete={() => handleDeleteFromArchive(task.id)}
-                              onRestore={() => handleRestoreFromArchive(task.id)}
-                              isArchivedView={true}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  });
+                      ))}
+                    </>
+                  );
                 })()}
               </div>
             )}

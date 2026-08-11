@@ -7,6 +7,7 @@ import { useTaskStore, Tag } from '../store/useTaskStore';
 import { getTagDisplay } from '../utils/tagUtils';
 import CreateTagModal from './CreateTagModal';
 import PersonInput from './PersonInput';
+import RichTextEditor from './RichTextEditor';
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -15,14 +16,16 @@ interface TaskFormModalProps {
 }
 
 export default function TaskFormModal({ isOpen, onClose, tags }: TaskFormModalProps) {
-  const { addTask, addTag } = useTaskStore();
+  const { addTask, addTag, taskGroups, addTaskToGroup } = useTaskStore();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [startDate, setStartDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [createdBy, setCreatedBy] = useState('');
   const [assignedTo, setAssignedTo] = useState('');
+  const [selectedGroupId, setSelectedGroupId] = useState('');
 
   // 新建标签状态
   const [showNewTagForm, setShowNewTagForm] = useState(false);
@@ -33,14 +36,17 @@ export default function TaskFormModal({ isOpen, onClose, tags }: TaskFormModalPr
       return;
     }
     
+    const taskId = Date.now().toString();
     addTask({
-      id: Date.now().toString(),
+      id: taskId,
       title: title.trim(),
       description: description.trim() || undefined,
+      startDate: startDate || undefined,
       dueDate: dueDate || undefined,
       priority,
       status: 'pending',
       tags: selectedTags,
+      groupId: selectedGroupId || undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       archived: false,
@@ -49,13 +55,25 @@ export default function TaskFormModal({ isOpen, onClose, tags }: TaskFormModalPr
       assignedTo: assignedTo.trim() || undefined,
     });
 
+    // 如果选择了任务组，同步更新组的 taskIds
+    if (selectedGroupId) {
+      const group = taskGroups.find(g => g.id === selectedGroupId);
+      if (group) {
+        useTaskStore.getState().updateTaskGroup(selectedGroupId, {
+          taskIds: [...group.taskIds, taskId.toString()],
+        });
+      }
+    }
+
     setTitle('');
     setDescription('');
+    setStartDate('');
     setDueDate('');
     setPriority('medium');
     setSelectedTags([]);
     setCreatedBy('');
     setAssignedTo('');
+    setSelectedGroupId('');
     onClose();
   };
 
@@ -134,15 +152,28 @@ export default function TaskFormModal({ isOpen, onClose, tags }: TaskFormModalPr
                   autoFocus
                 />
 
-                <textarea
-                  placeholder="描述（可选）"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={3}
-                  className="w-full p-3 border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500 resize-none"
-                />
+                <div>
+                  <div className="text-sm text-zinc-600 dark:text-zinc-400 mb-1">描述</div>
+                  <RichTextEditor
+                    content={description}
+                    onChange={(html, _text) => setDescription(html)}
+                    placeholder="描述（可选）..."
+                    minHeight="200px"
+                  />
+                </div>
 
                 <div className="flex gap-3">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 mb-1">
+                      📅 开始日期
+                    </div>
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white"
+                    />
+                  </div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 mb-1">
                       <Calendar size={14} /> 截止日期
@@ -189,6 +220,27 @@ export default function TaskFormModal({ isOpen, onClose, tags }: TaskFormModalPr
                     />
                   </div>
                 </div>
+
+                {/* 所属任务组 */}
+                {taskGroups.filter(g => !g.deleted && !g.archived).length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 mb-1">
+                      📁 所属任务组
+                    </div>
+                    <select
+                      value={selectedGroupId}
+                      onChange={(e) => setSelectedGroupId(e.target.value)}
+                      className="w-full p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                    >
+                      <option value="">无（不加入任务组）</option>
+                      {taskGroups.filter(g => !g.deleted && !g.archived).map(g => (
+                        <option key={g.id} value={g.id}>
+                          📁 {g.name} ({g.taskIds.length}个任务)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div>
                   <div className="flex items-center justify-between mb-2">

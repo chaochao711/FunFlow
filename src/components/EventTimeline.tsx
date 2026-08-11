@@ -5,6 +5,7 @@ import { CheckCircle, Circle, Lightbulb, StickyNote, Flag, Trash2, Edit3, GripVe
 import { Task } from '../store/useTaskStore';
 import { TaskEvent } from '../store/useEventStore';
 import { formatRelativeTime, groupByDate, getDateGroupLabel } from '../utils/dateUtils';
+import RichTextRenderer from './RichTextRenderer';
 
 interface EventTimelineProps {
   events: TaskEvent[];
@@ -15,6 +16,7 @@ interface EventTimelineProps {
   onTaskClick?: (taskId: string) => void;
   onReorder?: (orderedIds: string[]) => void;
   compact?: boolean;
+  excludeTypes?: TaskEvent['type'][];  // 排除指定类型的事件（如日历视图中排除 completion）
 }
 
 const typeLabel: Record<TaskEvent['type'], string> = {
@@ -33,13 +35,19 @@ export default function EventTimeline({
   onTaskClick,
   onReorder,
   compact = false,
+  excludeTypes,
 }: EventTimelineProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const dragIdRef = useRef<string | null>(null);
 
+  // 按类型过滤
+  const filteredEvents = excludeTypes && excludeTypes.length > 0
+    ? events.filter(e => !excludeTypes.includes(e.type))
+    : events;
+
   // 分组：所有事件按 createdAt 分组，组内按 order 排序
-  const dateGroups = groupByDate(events, (e) => e.createdAt);
+  const dateGroups = groupByDate(filteredEvents, (e) => e.createdAt);
 
   const handleDragStart = useCallback((e: React.DragEvent, id: string) => {
     dragIdRef.current = id;
@@ -87,7 +95,7 @@ export default function EventTimeline({
 
   const enableDrag = !!onReorder;
 
-  if (events.length === 0) {
+  if (filteredEvents.length === 0) {
     return (
       <div className="text-center py-4 text-xs text-zinc-400">
         暂无事件
@@ -235,13 +243,13 @@ export default function EventTimeline({
                           </div>
 
                           {/* 内容 */}
-                          <p className={`whitespace-pre-wrap mt-0.5 ${
-                            compact
-                              ? 'text-sm text-zinc-900 dark:text-white'
-                              : 'text-sm text-zinc-700 dark:text-zinc-300'
-                          } ${isDone ? 'line-through text-zinc-400 dark:text-zinc-500' : ''}`}>
-                            {event.content}
-                          </p>
+                          <div className={`mt-0.5 ${isDone ? 'opacity-50 line-through' : ''}`}>
+                            <RichTextRenderer
+                              html={event.content}
+                              compact={compact}
+                              className={isDone ? 'text-zinc-400 dark:text-zinc-500' : ''}
+                            />
+                          </div>
 
                           {isCompletion && event.estimatedTime && (
                             <p className="text-xs text-zinc-400 mt-0.5">

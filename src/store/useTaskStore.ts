@@ -10,6 +10,7 @@ export interface Task {
   id: string;
   title: string;
   description?: string;
+  startDate?: string;
   dueDate?: string;
   priority: 'low' | 'medium' | 'high';
   status: 'pending' | 'in-progress' | 'completed';
@@ -21,8 +22,25 @@ export interface Task {
   archivedAt?: string;
   deleted: boolean;
   deletedAt?: string;
-  createdBy?: string;       // 发起人
-  assignedTo?: string;       // 作用对象
+  createdBy?: string;
+  assignedTo?: string;
+  groupId?: string;         // 所属任务组 ID
+  groupOrder?: number;      // 组内排序
+  delayUntil?: string;
+  remindAt?: string;
+}
+
+export interface TaskGroup {
+  id: string;
+  name: string;
+  taskIds: string[];
+  collapsed: boolean;
+  archived: boolean;
+  archivedAt?: string;
+  deleted: boolean;
+  deletedAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Tag {
@@ -59,6 +77,7 @@ interface TaskStore {
   tasks: Task[];
   tags: Tag[];
   people: Person[];
+  taskGroups: TaskGroup[];
   sidebarOpen: boolean;
   selectedTaskId: string | null;
   showArchived: boolean;
@@ -99,10 +118,25 @@ interface TaskStore {
   setShowTrash: (show: boolean) => void;
   updateArchiveSettings: (settings: Partial<ArchiveSettings>) => void;
 
+  // TaskGroup Actions
+  addTaskGroup: (group: TaskGroup) => void;
+  updateTaskGroup: (id: string, updates: Partial<TaskGroup>) => void;
+  deleteTaskGroup: (id: string) => void;
+  addTaskToGroup: (taskId: string, groupId: string) => void;
+  removeTaskFromGroup: (taskId: string) => void;
+  getGroupTasks: (groupId: string) => Task[];
+
+  // Delay / Remind Actions
+  setTaskDelay: (taskId: string, delayUntil: string) => void;
+  clearTaskDelay: (taskId: string) => void;
+  setTaskRemind: (taskId: string, remindAt: string) => void;
+  clearTaskRemind: (taskId: string) => void;
+
   // 云同步
   setTasks: (tasks: Task[]) => void;
   setTags: (tags: Tag[]) => void;
   setPeople: (people: Person[]) => void;
+  setTaskGroups: (groups: TaskGroup[]) => void;
   mergeTrashTasks: (cloudTrash: Task[]) => void;
 }
 
@@ -121,6 +155,7 @@ export const useTaskStore = create<TaskStore>()(
       tasks: [],
       tags:  [],
       people: [],
+      taskGroups: [],
       sidebarOpen: true,
       selectedTaskId: null,
       showArchived: false,
@@ -171,24 +206,44 @@ export const useTaskStore = create<TaskStore>()(
       },
 
       deleteTask: (id) => {
-        useSyncStore.getState().markTaskDirty(id);
-
-        // 级联：该任务的所有事件硬删除
         const now = new Date().toISOString();
         const { events, setEvents } = useEventStore.getState();
+        const state = get();
+        const task = state.tasks.find(t => t.id === id);
+        if (!task) return;
+
+        // 如果任务属于某个组 → 仅删该任务，不删组
+        const idsToDelete = [id];
+        idsToDelete.forEach(tid => useSyncStore.getState().markTaskDirty(tid));
+
+        // 级联删除事件
         const taskEvents = events.filter(e => e.taskId === id);
         if (taskEvents.length > 0) {
-          const eventIds = taskEvents.map(e => e.id);
-          useSyncStore.getState().markEventsDirty(eventIds);
+          useSyncStore.getState().markEventsDirty(taskEvents.map(e => e.id));
           setEvents(events.filter(e => e.taskId !== id));
         }
 
-        return set((state) => ({
-          tasks: state.tasks.map((task) =>
-            task.id === id
-              ? { ...task, deleted: true, deletedAt: now }
-              : task
+        // 如果任务在组中，从组的 taskIds 中移除
+        if (task.groupId) {
+          const group = state.taskGroups.find(g => g.id === task.groupId);
+          if (group) {
+            const newTaskIds = group.taskIds.filter(tid => tid !== id);
+            if (newTaskIds.length === 0) {
+              // 空组删除
+              state.taskGroups = state.taskGroups.filter(g => g.id !== group.id);
+            } else {
+              state.taskGroups = state.taskGroups.map(g =>
+                g.id === group.id ? { ...g, taskIds: newTaskIds, updatedAt: now } : g
+              );
+            }
+          }
+        }
+
+        return set((s) => ({
+          tasks: s.tasks.map((t) =>
+            idsToDelete.includes(t.id) ? { ...t, deleted: true, deletedAt: now } : t
           ),
+          taskGroups: state.taskGroups,
         }));
       },
 
@@ -199,34 +254,27 @@ export const useTaskStore = create<TaskStore>()(
 
       restoreTask: (id) => {
         useSyncStore.getState().markTaskDirty(id);
-
-        return set((state) => ({
-          tasks: state.tasks.map((task) =>
-            task.id === id
-              ? { ...task, deleted: false, archived: true, deletedAt: undefined }
-              : task
+        return set((s) => ({
+          tasks: s.tasks.map((t) =>
+            t.id === id ? { ...t, deleted: false, archived: true, deletedAt: undefined } : t
           ),
         }));
       },
 
       archiveTask: (id) => {
         useSyncStore.getState().markTaskDirty(id);
-        return set((state) => ({
-          tasks: state.tasks.map((task) =>
-            task.id === id
-              ? { ...task, archived: true, archivedAt: new Date().toISOString() }
-              : task
+        return set((s) => ({
+          tasks: s.tasks.map((t) =>
+            t.id === id ? { ...t, archived: true, archivedAt: new Date().toISOString() } : t
           ),
         }));
       },
 
       unarchiveTask: (id) => {
         useSyncStore.getState().markTaskDirty(id);
-        return set((state) => ({
-          tasks: state.tasks.map((task) =>
-            task.id === id
-              ? { ...task, archived: false, archivedAt: undefined }
-              : task
+        return set((s) => ({
+          tasks: s.tasks.map((t) =>
+            t.id === id ? { ...t, archived: false, archivedAt: undefined } : t
           ),
         }));
       },
@@ -548,6 +596,129 @@ export const useTaskStore = create<TaskStore>()(
         });
       },
 
+      // ========== TaskGroup Actions ==========
+
+      addTaskGroup: (group) => {
+        return set((s) => ({ taskGroups: [...s.taskGroups, group] }));
+      },
+
+      updateTaskGroup: (id, updates) => {
+        return set((s) => ({
+          taskGroups: s.taskGroups.map((g) =>
+            g.id === id ? { ...g, ...updates, updatedAt: new Date().toISOString() } : g
+          ),
+        }));
+      },
+
+      deleteTaskGroup: (id) => {
+        const state = get();
+        const group = state.taskGroups.find(g => g.id === id);
+        if (!group) return;
+        const now = new Date().toISOString();
+        // 级联软删除组内所有任务
+        const idsToDelete = group.taskIds;
+        idsToDelete.forEach(tid => useSyncStore.getState().markTaskDirty(tid));
+        // 级联删除事件
+        const { events, setEvents } = useEventStore.getState();
+        const affectedEventIds = idsToDelete.flatMap(tid =>
+          events.filter(e => e.taskId === tid).map(e => e.id)
+        );
+        if (affectedEventIds.length > 0) {
+          useSyncStore.getState().markEventsDirty(affectedEventIds);
+          setEvents(events.filter(e => !affectedEventIds.includes(e.id)));
+        }
+        return set((s) => ({
+          taskGroups: s.taskGroups.filter(g => g.id !== id),
+          tasks: s.tasks.map((t) =>
+            idsToDelete.includes(t.id) ? { ...t, deleted: true, deletedAt: now } : t
+          ),
+        }));
+      },
+
+      addTaskToGroup: (taskId, groupId) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((s) => {
+          const group = s.taskGroups.find(g => g.id === groupId);
+          if (!group || group.taskIds.includes(taskId)) return s;
+          const maxOrder = s.tasks
+            .filter(t => t.groupId === groupId)
+            .reduce((max, t) => Math.max(max, t.groupOrder ?? 0), 0);
+          return {
+            taskGroups: s.taskGroups.map((g) =>
+              g.id === groupId
+                ? { ...g, taskIds: [...g.taskIds, taskId], updatedAt: new Date().toISOString() }
+                : g
+            ),
+            tasks: s.tasks.map((t) =>
+              t.id === taskId
+                ? { ...t, groupId, groupOrder: maxOrder + 1, updatedAt: new Date().toISOString() }
+                : t
+            ),
+          };
+        });
+      },
+
+      removeTaskFromGroup: (taskId) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((s) => {
+          const updatedGroups = s.taskGroups.map((g) =>
+            g.taskIds.includes(taskId)
+              ? { ...g, taskIds: g.taskIds.filter(id => id !== taskId), updatedAt: new Date().toISOString() }
+              : g
+          ).filter(g => g.taskIds.length > 0);
+          return {
+            taskGroups: updatedGroups,
+            tasks: s.tasks.map((t) =>
+              t.id === taskId ? { ...t, groupId: undefined, groupOrder: undefined, updatedAt: new Date().toISOString() } : t
+            ),
+          };
+        });
+      },
+
+      getGroupTasks: (groupId) => {
+        return get().tasks
+          .filter(t => t.groupId === groupId && !t.deleted)
+          .sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
+      },
+
+      // ========== Delay / Remind Actions ==========
+
+      setTaskDelay: (taskId, delayUntil) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((state) => ({
+          tasks: state.tasks.map((t) =>
+            t.id === taskId ? { ...t, delayUntil, updatedAt: new Date().toISOString() } : t
+          ),
+        }));
+      },
+
+      clearTaskDelay: (taskId) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((state) => ({
+          tasks: state.tasks.map((t) =>
+            t.id === taskId ? { ...t, delayUntil: undefined, updatedAt: new Date().toISOString() } : t
+          ),
+        }));
+      },
+
+      setTaskRemind: (taskId, remindAt) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((state) => ({
+          tasks: state.tasks.map((t) =>
+            t.id === taskId ? { ...t, remindAt, updatedAt: new Date().toISOString() } : t
+          ),
+        }));
+      },
+
+      clearTaskRemind: (taskId) => {
+        useSyncStore.getState().markTaskDirty(taskId);
+        return set((state) => ({
+          tasks: state.tasks.map((t) =>
+            t.id === taskId ? { ...t, remindAt: undefined, updatedAt: new Date().toISOString() } : t
+          ),
+        }));
+      },
+
       // ========== UI Actions ==========
       
       toggleSidebar: () =>
@@ -572,6 +743,7 @@ export const useTaskStore = create<TaskStore>()(
       setTasks: (tasks) => set({ tasks }),
       setTags: (tags) => set({ tags }),
       setPeople: (people) => set({ people }),
+      setTaskGroups: (taskGroups) => set({ taskGroups }),
 
       // 合并云端回收站任务到本地（以 updatedAt 为仲裁依据）
       mergeTrashTasks: (cloudTrash) =>

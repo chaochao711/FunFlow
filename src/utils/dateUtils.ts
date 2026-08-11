@@ -42,11 +42,14 @@ export function formatRelativeTime(dateStr: string): { display: string; full: st
 
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const targetDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const diffDays = Math.round((today.getTime() - targetDay.getTime()) / 86400000);
+  const diffMs = today.getTime() - targetDay.getTime();
+  const diffDays = diffMs >= 0
+    ? Math.floor(diffMs / 86400000)
+    : Math.ceil(diffMs / 86400000);
 
   if (diffDays === 1) {
     return { display: `昨天 ${time}`, full };
-  } else if (diffDays < 7) {
+  } else if (diffDays > 0 && diffDays < 7) {
     return { display: `${diffDays}天前 ${time}`, full };
   } else {
     const d = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -72,11 +75,14 @@ export function formatRelativeTimeWithSeconds(dateStr: string): { display: strin
 
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const targetDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const diffDays = Math.round((today.getTime() - targetDay.getTime()) / 86400000);
+  const diffMs = today.getTime() - targetDay.getTime();
+  const diffDays = diffMs >= 0
+    ? Math.floor(diffMs / 86400000)
+    : Math.ceil(diffMs / 86400000);
 
   if (diffDays === 1) {
     return { display: `昨天 ${time}`, full };
-  } else if (diffDays < 7) {
+  } else if (diffDays > 0 && diffDays < 7) {
     return { display: `${diffDays}天前 ${time}`, full };
   } else {
     const d = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -103,7 +109,10 @@ export function formatDateOnly(dateStr: string): string {
 
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const targetDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const diffDays = Math.round((today.getTime() - targetDay.getTime()) / 86400000);
+  const diffMs = today.getTime() - targetDay.getTime();
+  const diffDays = diffMs >= 0
+    ? Math.floor(diffMs / 86400000)
+    : Math.ceil(diffMs / 86400000);
 
   if (diffDays === 1) return '昨天';
   if (diffDays === -1) return '明天';
@@ -177,7 +186,10 @@ export function getDateGroupLabel(dateKey: string): string {
   const targetDate = new Date(dateKey);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const targetDay = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
-  const diffDays = Math.round((today.getTime() - targetDay.getTime()) / 86400000);
+  const diffMs = today.getTime() - targetDay.getTime();
+  const diffDays = diffMs >= 0
+    ? Math.floor(diffMs / 86400000)
+    : Math.ceil(diffMs / 86400000);
 
   if (diffDays < 7) return `${diffDays}天前`;
   if (diffDays < 14) return '上周';
@@ -239,6 +251,23 @@ export function groupByTimeBucket<T>(items: T[], getTimestamp: (item: T) => stri
     groups.get(key)!.push(item);
   }
   return groups;
+}
+
+/**
+ * 将 "earlier" 桶内的项按年月（YYYY-MM）分子组。
+ * 用于归档等页面的更早时间显示。
+ */
+export function groupEarlierByYearMonth<T>(items: T[], getTimestamp: (item: T) => string | undefined): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const ts = getTimestamp(item);
+    const key = ts ? ts.substring(0, 7) : '未知';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
+  }
+  // 按年月倒序排列
+  const sorted = new Map([...groups.entries()].sort(([a], [b]) => b.localeCompare(a)));
+  return sorted;
 }
 
 export function getRemainingDayBucket(remainingDays: number): string {

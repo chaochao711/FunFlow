@@ -1,12 +1,13 @@
 // src/components/TaskCard.tsx
 
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { motion } from 'framer-motion';
-import { Calendar, CheckCircle, Circle, PlayCircle, Archive, Trash2, Edit3, RotateCcw, CircleCheck, X } from 'lucide-react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Calendar, CheckCircle, Circle, PlayCircle, Archive, Trash2, Edit3, RotateCcw, CircleCheck, X, Clock, Bell, Link, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { Task, Tag, useTaskStore } from '../store/useTaskStore';
 import { getTagDisplay, getTagColorClass } from '../utils/tagUtils';
 import { formatDateOnly } from '../utils/dateUtils';
 import EventTimeline from './EventTimeline';
+import RichTextRenderer from './RichTextRenderer';
 import type { TaskEvent } from '../store/useEventStore';
 import { useEventStore } from '../store/useEventStore';
 
@@ -27,6 +28,9 @@ interface TaskCardProps {
   allTasks?: Task[];
   taskEvents?: TaskEvent[];
   keepTimelineOpen?: boolean;
+  batchMode?: boolean;
+  batchSelected?: boolean;
+  onBatchToggle?: () => void;
 }
 
 const priorityConfig = {
@@ -78,8 +82,12 @@ export default function TaskCard({
   allTasks = [],
   taskEvents = [],
   keepTimelineOpen = false,
+  batchMode = false,
+  batchSelected = false,
+  onBatchToggle,
 }: TaskCardProps) {
   const [isPriorityExpanded, setIsPriorityExpanded] = useState(false);
+  const [childExpanded, setChildExpanded] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const [buttonWidths, setButtonWidths] = useState<number[]>([]);
   const [showTimeline, setShowTimeline] = useState(false);
@@ -120,6 +128,8 @@ export default function TaskCard({
   const safeTags = task.tags || [];
   const taskTags = safeTags.map(tagId => tags.find(t => t.id === tagId)).filter(Boolean);
   const StatusIcon = statusConfig[task.status]?.icon || Circle;
+
+  const isInGroup = !!task.groupId;
   
   const today = new Date().toISOString().split('T')[0];
   const isOverdue = task.dueDate && task.dueDate < today && task.status !== 'completed';
@@ -203,6 +213,24 @@ export default function TaskCard({
 
       <div className="relative p-4 z-10">
         <div className="flex items-start gap-3">
+          {/* 批量选择复选框 */}
+          {batchMode && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onBatchToggle?.(); }}
+              className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
+                batchSelected
+                  ? 'bg-violet-500 border-violet-500 text-white'
+                  : 'border-zinc-300 dark:border-zinc-600 hover:border-violet-400'
+              }`}
+            >
+              {batchSelected && (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </button>
+          )}
+
           <button
             onClick={() => {
               const nextStatus = task.status === 'pending' ? 'in-progress' :
@@ -212,9 +240,9 @@ export default function TaskCard({
             className="mt-0.5 flex-shrink-0"
             title={`当前: ${statusConfig[task.status]?.label}，点击切换`}
           >
-            <StatusIcon 
-              size={20} 
-              className={`${statusConfig[task.status]?.textClass} hover:scale-110 transition-transform`} 
+            <StatusIcon
+              size={20}
+              className={`${statusConfig[task.status]?.textClass} hover:scale-110 transition-transform`}
             />
           </button>
 
@@ -270,6 +298,74 @@ export default function TaskCard({
                     <CircleCheck size={16} />
                   </button>
                 )}
+                {/* 加入组按钮 */}
+                {!task.groupId && !task.archived && (
+                  <button
+                    onClick={() => {
+                      const store = useTaskStore.getState();
+                      const groups = store.taskGroups.filter(g => !g.deleted && !g.archived);
+                      const list = groups.map(g => `· ${g.name} (${g.taskIds.length}个任务)`).join('\n');
+                      const choice = prompt(
+                        groups.length > 0
+                          ? `输入要加入的任务组名称：\n\n${list}\n\n（输入新名称可创建新组）`
+                          : '输入新任务组名称：'
+                      );
+                      if (!choice) return;
+                      const match = groups.find(g => g.name === choice.trim());
+                      if (match) {
+                        store.addTaskToGroup(task.id, match.id);
+                      } else {
+                        // 创建新组
+                        const newGroup: import('../store/useTaskStore').TaskGroup = {
+                          id: crypto.randomUUID(),
+                          name: choice.trim(),
+                          taskIds: [task.id],
+                          collapsed: false,
+                          archived: false,
+                          deleted: false,
+                          createdAt: new Date().toISOString(),
+                          updatedAt: new Date().toISOString(),
+                        };
+                        store.addTaskGroup(newGroup);
+                        store.addTaskToGroup(task.id, newGroup.id);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg text-violet-500 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-all"
+                    title="加入/创建任务组"
+                  >
+                    <Link size={16} />
+                  </button>
+                )}
+                {/* 延迟按钮 */}
+                {task.status === 'in-progress' && !task.delayUntil && (
+                  <button
+                    onClick={() => {
+                      const d = prompt('延迟到哪天？（YYYY-MM-DD）');
+                      if (d) useTaskStore.getState().setTaskDelay(task.id, d);
+                    }}
+                    className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-all"
+                    title="延迟任务"
+                  >
+                    <Clock size={16} />
+                  </button>
+                )}
+                {/* 提醒按钮 */}
+                {!task.remindAt && (
+                  <button
+                    onClick={() => {
+                      const d = prompt('X 天后提醒？（输入天数）');
+                      if (d) {
+                        const remindDate = new Date();
+                        remindDate.setDate(remindDate.getDate() + parseInt(d));
+                        useTaskStore.getState().setTaskRemind(task.id, remindDate.toISOString());
+                      }
+                    }}
+                    className="p-1.5 rounded-lg text-cyan-500 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all"
+                    title="设置提醒"
+                  >
+                    <Bell size={16} />
+                  </button>
+                )}
                 <button
                   onClick={onEdit}
                   className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-all"
@@ -315,9 +411,9 @@ export default function TaskCard({
         </div>
 
         {task.description && (
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-2 ml-8 line-clamp-2">
-            {task.description}
-          </p>
+          <div className="mt-2 ml-8">
+            <RichTextRenderer html={task.description} compact truncate className="text-zinc-600 dark:text-zinc-400" />
+          </div>
         )}
 
         <div className="flex items-center flex-wrap gap-2 mt-3 ml-8">
@@ -397,6 +493,47 @@ export default function TaskCard({
           <span className="text-xs text-zinc-400 dark:text-zinc-500">
             🕐 {formatDateOnly(task.createdAt)} 创建
           </span>
+
+          {/* 延迟 / 提醒 状态指示 */}
+          {task.delayUntil && (
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex items-center gap-1">
+              <Clock size={10} /> 延迟至 {task.delayUntil.split('T')[0]}
+              <button
+                onClick={(e) => { e.stopPropagation(); useTaskStore.getState().clearTaskDelay(task.id); }}
+                className="hover:text-red-500 ml-0.5"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {task.remindAt && new Date(task.remindAt) > new Date() && (
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-900/30 text-cyan-600 dark:text-cyan-400 flex items-center gap-1">
+              <Bell size={10} /> {formatDateOnly(task.remindAt)} 提醒
+              <button
+                onClick={(e) => { e.stopPropagation(); useTaskStore.getState().clearTaskRemind(task.id); }}
+                className="hover:text-red-500 ml-0.5"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {task.remindAt && new Date(task.remindAt) <= new Date() && (
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center gap-1 animate-pulse">
+              <Bell size={10} /> 提醒已到期
+              <button
+                onClick={(e) => { e.stopPropagation(); useTaskStore.getState().clearTaskRemind(task.id); }}
+                className="hover:text-red-700 ml-0.5"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {/* 任务组指示 */}
+          {isInGroup && (
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/30 text-violet-600 dark:text-violet-400 flex items-center gap-1">
+              <Link size={10} /> 组内
+            </span>
+          )}
         </div>
 
         {/* 内联事件时间线 */}

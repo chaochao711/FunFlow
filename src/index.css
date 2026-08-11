@@ -58,3 +58,161 @@ body {
 .main-content {
   min-height: calc(100vh - 4rem); /* 请根据你顶部导航实际高度调整 */
 }
+
+/* ===== RichTextRenderer 只读富文本样式 ===== */
+.richtext-content {
+  /* 继承 prose-sm 紧凑排版的核心设置 */
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: inherit;
+}
+.richtext-content.richtext-compact {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+/* 段落 */
+.richtext-content p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+  line-height: 1.5;
+}
+.richtext-content.richtext-compact p {
+  margin-top: 0.125rem;
+  margin-bottom: 0.125rem;
+}
+
+/* 标题 */
+.richtext-content h1 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  margin-top: 0.5rem;
+  margin-bottom: 0.25rem;
+  line-height: 1.4;
+  color: inherit;
+}
+.richtext-content h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 0.375rem;
+  margin-bottom: 0.25rem;
+  line-height: 1.4;
+  color: inherit;
+}
+.richtext-content.richtext-compact h1 {
+  font-size: 0.9375rem;
+}
+.richtext-content.richtext-compact h2 {
+  font-size: 0.875rem;
+}
+
+/* 无序列表 */
+.richtext-content ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+.richtext-content ul ul { list-style-type: circle; }
+.richtext-content ul ul ul { list-style-type: square; }
+.richtext-content.richtext-compact ul {
+  margin-top: 0.125rem;
+  margin-bottom: 0.125rem;
+  padding-left: 1rem;
+}
+
+/* 有序列表 */
+.richtext-content ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+.richtext-content.richtext-compact ol {
+  margin-top: 0.125rem;
+  margin-bottom: 0.125rem;
+  padding-left: 1rem;
+}
+
+/* 列表项 */
+.richtext-content li {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.richtext-content li > p {
+  margin: 0;
+}
+
+/* 引用块 */
+.richtext-content blockquote {
+  border-left: 3px solid #a78bfa;
+  padding-left: 0.75rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+  font-style: italic;
+  color: #6b7280;
+}
+.dark .richtext-content blockquote {
+  border-left-color: #7c3aed;
+  color: #9ca3af;
+}
+
+/* 超链接 */
+.richtext-content a {
+  color: #8b5cf6;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.richtext-content a:hover {
+  color: #7c3aed;
+}
+
+/* 图片 */
+.richtext-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 0.25rem 0;
+  vertical-align: middle;
+}
+
+/* 行内代码 */
+.richtext-content code {
+  background: #f4f4f5;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+}
+.dark .richtext-content code {
+  background: #3f3f46;
+}
+
+/* 代码块 */
+.richtext-content pre {
+  background: #f4f4f5;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.85em;
+}
+.dark .richtext-content pre {
+  background: #27272a;
+}
+.richtext-content pre code {
+  background: none;
+  padding: 0;
+}
+
+/* 水平线 */
+.richtext-content hr {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  border-color: #e4e4e7;
+}
+.dark .richtext-content hr {
+  border-color: #3f3f46;
+}

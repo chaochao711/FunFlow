@@ -11,6 +11,7 @@ import CreateTagModal from './CreateTagModal';
 import CreateEventModal from './CreateEventModal';
 import EventTimeline from './EventTimeline';
 import PersonInput from './PersonInput';
+import RichTextEditor from './RichTextEditor';
 
 interface TaskDetailDrawerProps {
   taskId: string | null;
@@ -150,12 +151,11 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
                   {/* 描述 */}
                   <div>
                     <label className="text-xs text-zinc-500 dark:text-zinc-400">描述</label>
-                    <textarea
-                      defaultValue={task.description}
-                      rows={4}
-                      onChange={(e) => setField('description', e.target.value)}
+                    <RichTextEditor
+                      content={task.description || ''}
+                      onChange={(html, _text) => setField('description', html)}
                       placeholder="添加描述..."
-                      className="w-full mt-1 p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white resize-none focus:outline-none focus:ring-2 focus:ring-violet-500"
+                      minHeight="200px"
                     />
                   </div>
 
@@ -179,17 +179,30 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
                     </div>
                   </div>
 
-                  {/* 截止日期 */}
-                  <div>
-                    <label className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
-                      <Calendar size={12} /> 截止日期
-                    </label>
-                    <input
-                      type="date"
-                      defaultValue={task.dueDate}
-                      onChange={(e) => setField('dueDate', e.target.value)}
-                      className="w-full mt-1 p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
-                    />
+                  {/* 开始日期 + 截止日期 */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                        📅 开始日期
+                      </label>
+                      <input
+                        type="date"
+                        defaultValue={task.startDate}
+                        onChange={(e) => setField('startDate', e.target.value)}
+                        className="w-full mt-1 p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                        <Calendar size={12} /> 截止日期
+                      </label>
+                      <input
+                        type="date"
+                        defaultValue={task.dueDate}
+                        onChange={(e) => setField('dueDate', e.target.value)}
+                        className="w-full mt-1 p-2 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                      />
+                    </div>
                   </div>
 
                   {/* 状态 */}
@@ -262,6 +275,96 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
                       )}
                     </div>
                   </div>
+
+                  {/* 任务组 */}
+                  {(() => {
+                    const store = useTaskStore.getState();
+                    const groups = store.taskGroups.filter(g => !g.deleted);
+                    const currentGroup = task.groupId ? groups.find(g => g.id === task.groupId) : undefined;
+                    const groupTasks = currentGroup ? store.getGroupTasks(currentGroup.id) : [];
+
+                    return (
+                      <div>
+                        <label className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                          🔗 任务组
+                        </label>
+
+                        {/* 当前所属组 */}
+                        {currentGroup && (
+                          <div className="mt-1 space-y-1">
+                            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800">
+                              <span className="text-xs text-violet-500">📁</span>
+                              <span className="text-sm font-medium text-violet-700 dark:text-violet-400 flex-1 truncate">{currentGroup.name}</span>
+                              <button
+                                onClick={() => store.removeTaskFromGroup(task.id)}
+                                className="text-xs text-red-400 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20"
+                              >
+                                移出
+                              </button>
+                            </div>
+                            {/* 组内其他任务 */}
+                            {groupTasks.filter(t => t.id !== task.id).length > 0 && (
+                              <div className="pl-2 space-y-0.5">
+                                <span className="text-[10px] text-zinc-400">组内任务 ({groupTasks.length})</span>
+                                {groupTasks.map((t: Task) => (
+                                  <div key={t.id} className={`text-xs px-2 py-0.5 truncate ${t.id === task.id ? 'font-medium text-violet-600' : 'text-zinc-500 cursor-pointer hover:text-violet-500'}`}
+                                    onClick={() => t.id !== task.id && store.setSelectedTask(t.id)}>
+                                    {t.id === task.id ? `→ ${t.title}` : t.title}
+                                    <span className="text-zinc-300 ml-1">
+                                      {t.status === 'completed' ? '✅' : t.status === 'in-progress' ? '🔄' : '📋'}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* 加入组 / 创建组 */}
+                        {!currentGroup && (
+                          <div className="mt-1 space-y-1">
+                            {groups.filter(g => !g.archived).length > 0 && (
+                              <>
+                                <span className="text-[10px] text-zinc-400">加入已有组：</span>
+                                {groups.filter(g => !g.archived).map((g: import('../store/useTaskStore').TaskGroup) => (
+                                  <button
+                                    key={g.id}
+                                    onClick={() => store.addTaskToGroup(task.id, g.id)}
+                                    className="w-full text-left text-xs px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-800 hover:bg-violet-50 dark:hover:bg-violet-900/20 transition-colors flex items-center justify-between"
+                                  >
+                                    <span>{g.name}</span>
+                                    <span className="text-zinc-400">{g.taskIds.length}个任务</span>
+                                  </button>
+                                ))}
+                              </>
+                            )}
+                            <button
+                              onClick={() => {
+                                const name = prompt('新建任务组名称：');
+                                if (name?.trim()) {
+                                  const newGroup: import('../store/useTaskStore').TaskGroup = {
+                                    id: crypto.randomUUID(),
+                                    name: name.trim(),
+                                    taskIds: [task.id],
+                                    collapsed: false,
+                                    archived: false,
+                                    deleted: false,
+                                    createdAt: new Date().toISOString(),
+                                    updatedAt: new Date().toISOString(),
+                                  };
+                                  store.addTaskGroup(newGroup);
+                                  store.addTaskToGroup(task.id, newGroup.id);
+                                }
+                              }}
+                              className="w-full text-xs px-3 py-1.5 rounded-lg border border-dashed border-violet-300 dark:border-violet-700 text-violet-500 hover:bg-violet-50 dark:hover:bg-violet-900/20 transition-colors"
+                            >
+                              + 新建任务组
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                 </div>
 

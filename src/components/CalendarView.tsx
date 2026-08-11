@@ -184,6 +184,7 @@ export default function CalendarView({ tasks, tags, onTaskClick }: CalendarViewP
 
   // ========== 日历事件转换（导出供测试） ==========
 
+  // 构建日历事件（任务条）
   const calendarEvents = useMemo(() => buildCalendarEvents(tasks), [tasks]);
 
   // ========== 日历交互 ==========
@@ -463,7 +464,7 @@ export default function CalendarView({ tasks, tags, onTaskClick }: CalendarViewP
 export function buildCalendarEvents(tasks: Task[]): import('@fullcalendar/core').EventInput[] {
   const result: import('@fullcalendar/core').EventInput[] = [];
   for (const task of tasks.filter(t => !t.deleted)) {
-    const startDate = task.createdAt?.split('T')[0];
+    const startDate = task.startDate || task.createdAt?.split('T')[0];
     if (!startDate) continue;
 
     const endDate = task.dueDate || startDate;
