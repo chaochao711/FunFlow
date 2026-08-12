@@ -1,6 +1,8 @@
 // src/components/RichTextRenderer.tsx — 富文本只读渲染器（用于事件内容、任务描述等展示场景）
 
-import { useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef, useReducer } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { X } from 'lucide-react';
 
 interface RichTextRendererProps {
   html: string;
@@ -19,6 +21,8 @@ export default function RichTextRenderer({
   truncate = false,
   className = '',
 }: RichTextRendererProps) {
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
   const isPlainText = useMemo(() => {
     return !/<[^>]+>/.test(html);
   }, [html]);
@@ -32,12 +36,10 @@ export default function RichTextRenderer({
     return html.replace(
       /<a\s+[^>]*?href="([^"]*)"([^>]*)>/gi,
       (_match, href: string, rest: string) => {
-        // 补齐协议：www.xxx.com / xxx.com → https://xxx.com
         let fixedHref = href;
         if (href && !/^(https?:|mailto:|tel:|\/|#)/i.test(href)) {
           fixedHref = `https://${href}`;
         }
-        // 确保 target 和 rel 存在
         let attrs = rest;
         if (!/target=/i.test(attrs)) {
           attrs += ' target="_blank"';
@@ -50,9 +52,17 @@ export default function RichTextRenderer({
     );
   }, [html]);
 
-  /** 备用兜底：如果预处理漏了，点击时拦截并新标签页打开 */
+  /** 点击处理：链接 → 新标签页 / 图片 → 放大预览 */
   const handleClick = useCallback((e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
+    if (target.tagName === 'IMG') {
+      const src = (target as HTMLImageElement).getAttribute('src');
+      if (src) {
+        e.preventDefault();
+        setLightboxSrc(src);
+      }
+      return;
+    }
     if (target.tagName === 'A') {
       const href = (target as HTMLAnchorElement).getAttribute('href');
       if (href && !/^(https?:|mailto:|tel:)/i.test(href) && !href.startsWith('/') && !href.startsWith('#')) {
@@ -66,7 +76,7 @@ export default function RichTextRenderer({
     return null;
   }
 
-  // 纯文本：直接用 whitespace-pre-wrap 渲染
+  // 纯文本
   if (isPlainText) {
     return (
       <p
@@ -77,12 +87,237 @@ export default function RichTextRenderer({
     );
   }
 
-  // HTML 富文本：用自定义 richtext-content 样式渲染（行距紧凑，显式定义所有格式）
   return (
-    <div
-      className={`richtext-content ${compact ? 'richtext-compact' : ''} ${truncate ? 'line-clamp-2' : ''} ${className}`}
-      dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-      onClick={handleClick}
-    />
+    <>
+      <div
+        className={`richtext-content ${compact ? 'richtext-compact' : ''} ${truncate ? 'line-clamp-2' : ''} ${className}`}
+        dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+        onClick={handleClick}
+      />
+
+      {/* 图片灯箱 */}
+      <AnimatePresence>
+        {lightboxSrc && (
+          <ZoomableLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+// ===== 可缩放拖拽的图片灯箱 =====
+
+interface TransformState {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+type TransformAction =
+  | { type: 'ZOOM_TO_CURSOR'; cx: number; cy: number; mouseX: number; mouseY: number; factor: number }
+  | { type: 'ZOOM_CENTER'; factor: number }
+  | { type: 'PAN'; dx: number; dy: number }
+  | { type: 'SET'; scale: number; x: number; y: number }
+  | { type: 'SET_SCALE'; scale: number };
+
+function transformReducer(state: TransformState, action: TransformAction): TransformState {
+  switch (action.type) {
+    case 'ZOOM_TO_CURSOR': {
+      const { cx, cy, mouseX, mouseY, factor } = action;
+      const next = Math.max(0.2, Math.min(10, state.scale * factor));
+      const ratio = next / state.scale;
+      return {
+        scale: next,
+        x: mouseX - cx - (mouseX - cx - state.x) * ratio,
+        y: mouseY - cy - (mouseY - cy - state.y) * ratio,
+      };
+    }
+    case 'ZOOM_CENTER': {
+      const next = Math.max(0.2, Math.min(10, state.scale * action.factor));
+      const ratio = next / state.scale;
+      return {
+        scale: next,
+        x: state.x * ratio,
+        y: state.y * ratio,
+      };
+    }
+    case 'PAN': {
+      return {
+        ...state,
+        x: state.x + action.dx,
+        y: state.y + action.dy,
+      };
+    }
+    case 'SET': {
+      return { scale: action.scale, x: action.x, y: action.y };
+    }
+    case 'SET_SCALE': {
+      return { ...state, scale: action.scale };
+    }
+  }
+}
+
+function ZoomableLightbox({ src, onClose }: { src: string; onClose: () => void }) {
+  const [transform, dispatch] = useReducer(transformReducer, { scale: 1, x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [imgNatural, setImgNatural] = useState({ w: 0, h: 0 });
+  const dragStart = useRef({ x: 0, y: 0 });
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // 图片加载后计算默认缩放
+  const handleImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
+    const nw = e.currentTarget.naturalWidth;
+    const nh = e.currentTarget.naturalHeight;
+    setImgNatural({ w: nw, h: nh });
+    if (nw && nh && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const margin = 100;
+      const fitScale = Math.max(0.2, Math.min(
+        1.2,
+        (rect.width - margin) / nw,
+        (rect.height - margin) / nh,
+      ));
+      dispatch({ type: 'SET_SCALE', scale: fitScale });
+    }
+  }, []);
+
+  const reset = useCallback(() => onClose(), [onClose]);
+
+  // ESC
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') reset(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reset]);
+
+  // 滚轮缩放 → 原子更新
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dispatch({
+      type: 'ZOOM_TO_CURSOR',
+      cx: rect.width / 2,
+      cy: rect.height / 2,
+      mouseX: e.clientX - rect.left,
+      mouseY: e.clientY - rect.top,
+      factor: e.deltaY > 0 ? 0.9 : 1.1,
+    });
+  }, []);
+
+  // 拖拽
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.button === 0 || e.button === 1) {
+      e.preventDefault();
+      setIsDragging(true);
+      dragStart.current = { x: e.clientX, y: e.clientY };
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const onMove = (e: MouseEvent) => {
+      dispatch({
+        type: 'PAN',
+        dx: e.clientX - dragStart.current.x,
+        dy: e.clientY - dragStart.current.y,
+      });
+      dragStart.current = { x: e.clientX, y: e.clientY };
+    };
+    const onUp = () => setIsDragging(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isDragging]);
+
+  // 按钮缩放（中心锚点）
+  const zoomCenter = useCallback((factor: number) => {
+    dispatch({ type: 'ZOOM_CENTER', factor });
+  }, []);
+
+  // 双击
+  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const margin = 100;
+    const fitScale = imgNatural.w && imgNatural.h
+      ? Math.max(0.2, Math.min(1.2, (rect.width - margin) / imgNatural.w, (rect.height - margin) / imgNatural.h))
+      : 1;
+
+    if (transformRef.current.scale > fitScale * 1.3) {
+      dispatch({ type: 'SET', scale: fitScale, x: 0, y: 0 });
+    } else {
+      dispatch({ type: 'SET', scale: 2, x: 0, y: 0 });
+    }
+  }, [imgNatural]);
+
+  return (
+    <motion.div
+      ref={containerRef}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-[200] bg-black/90 overflow-hidden select-none"
+      onClick={reset}
+      onWheel={handleWheel}
+    >
+      {/* 顶部工具栏 */}
+      <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-4 py-3">
+        <span className="text-white/60 text-sm tabular-nums">
+          {Math.round(transform.scale * 100)}%
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={(e) => { e.stopPropagation(); zoomCenter(1.25); }}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors"
+            title="放大"
+          >
+            +
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); zoomCenter(0.8); }}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors"
+            title="缩小"
+          >
+            −
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); dispatch({ type: 'SET', scale: 1, x: 0, y: 0 }); }}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs transition-colors"
+            title="实际大小"
+          >
+            1:1
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); reset(); }}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+          >
+            <X size={20} />
+          </button>
+        </div>
+      </div>
+
+      {/* 图片 */}
+      <motion.img
+        src={src}
+        alt="预览"
+        draggable={false}
+        onLoad={handleImgLoad}
+        className={`absolute top-1/2 left-1/2 max-w-none rounded-lg shadow-2xl ${isDragging ? 'cursor-grabbing' : transform.scale > 1 ? 'cursor-grab' : 'cursor-default'}`}
+        style={{
+          transform: `translate(calc(-50% + ${transform.x}px), calc(-50% + ${transform.y}px)) scale(${transform.scale})`,
+        }}
+        onClick={(e) => { e.stopPropagation(); }}
+        onDoubleClick={handleDoubleClick}
+        onMouseDown={handleMouseDown}
+      />
+    </motion.div>
   );
 }

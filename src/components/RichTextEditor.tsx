@@ -63,6 +63,28 @@ export default function RichTextEditor({
       attributes: {
         class: `richtext-content focus:outline-none min-h-[${minHeight}] px-3 py-2`,
       },
+      handlePaste: (_view, event) => {
+        const items = event.clipboardData?.items;
+        if (!items) return false;
+
+        // 遍历剪贴板，查找图片数据
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.startsWith('image/')) {
+            event.preventDefault();
+            const file = item.getAsFile();
+            if (!file) continue;
+            const reader = new FileReader();
+            reader.onload = () => {
+              editor?.chain().focus().setImage({ src: reader.result as string }).run();
+            };
+            reader.readAsDataURL(file);
+            return true;
+          }
+        }
+        // 非图片内容，走默认粘贴行为
+        return false;
+      },
     },
     onUpdate: ({ editor }) => {
       onChange?.(editor.getHTML(), editor.getText());

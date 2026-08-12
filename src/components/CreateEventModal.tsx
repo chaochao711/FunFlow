@@ -63,10 +63,14 @@ export default function CreateEventModal({
     }
   }, [isOpen, isEdit, editEvent, defaultType, initialTaskId]);
 
+  const hasContent = (html: string) => {
+    const text = html.replace(/<[^>]*>/g, '').trim();
+    const hasImage = /<img\s[^>]*>/i.test(html);
+    return !!text || hasImage;
+  };
+
   const handleSubmit = () => {
-    // 去除 HTML 标签后检查是否有内容
-    const textContent = content.replace(/<[^>]*>/g, '').trim();
-    if (!textContent) return;
+    if (!hasContent(content)) return;
     if (!taskId) return;
 
     if (isEdit && editEvent && onUpdate) {
@@ -180,7 +184,7 @@ export default function CreateEventModal({
                 </button>
                 <button
                   onClick={handleSubmit}
-                  disabled={!content.replace(/<[^>]*>/g, '').trim() || !taskId}
+                  disabled={!hasContent(content) || !taskId}
                   className="flex-1 py-2 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-xl font-medium hover:opacity-90 transition-all disabled:opacity-50"
                 >
                   {isEdit ? '保存' : type === 'completion' ? '创建完成节点' : '创建事件'}
