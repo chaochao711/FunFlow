@@ -9,6 +9,7 @@ import {
 import { useTaskStore, Tag } from '../store/useTaskStore';
 import { useEventStore, type TaskEvent } from '../store/useEventStore';
 import { getTagDisplay, getTagColorClass, getTagDisplayName } from '../utils/tagUtils';
+import { taskPassesSearch, taskSelfMatchesSearch, stripHtml, getVisibleEventsForSearch } from '../utils/searchUtils';
 import Sidebar from '../components/Sidebar';
 import TaskCard from '../components/TaskCard';
 import TaskFormModal from '../components/TaskFormModal';
@@ -94,19 +95,6 @@ export default function MainPage() {
     return Array.from(expandedIds);
   };
 
-  const matchesSearch = (text: string, query: string, useRegexMode: boolean): boolean => {
-    if (!query) return true;
-    if (useRegexMode) {
-      try {
-        const regex = new RegExp(query, 'i');
-        return regex.test(text);
-      } catch (e) {
-        return text.toLowerCase().includes(query.toLowerCase());
-      }
-    }
-    return text.toLowerCase().includes(query.toLowerCase());
-  };
-
   const handleSearchChange = (value: string) => {
     setSearchQuery(value);
     if (useRegex) {
@@ -147,6 +135,31 @@ export default function MainPage() {
 
   // ========== 筛选排序 ==========
 
+  // 搜索辅助索引：标签名映射 + 事件纯文本映射 + 任务自身命中表
+  const searchContext = useMemo(() => {
+    const tagNameById = new Map(tags.map(tag => [tag.id, tag.name]));
+    const eventTextByTask = new Map<string, string>();
+    const taskSelfMatch = new Map<string, boolean>();
+
+    if (searchQuery) {
+      for (const ev of allEvents) {
+        eventTextByTask.set(ev.taskId, `${eventTextByTask.get(ev.taskId) || ''} ${stripHtml(ev.content)}`);
+      }
+      for (const t of tasks) {
+        const tagNames = (t.tags || []).map(tid => tagNameById.get(tid) || '').join(' ');
+        taskSelfMatch.set(t.id, taskSelfMatchesSearch(t, tagNames, searchQuery, useRegex));
+      }
+    }
+    return { tagNameById, eventTextByTask, taskSelfMatch };
+  }, [tasks, tags, allEvents, searchQuery, useRegex]);
+
+  /** 联合筛选：任务卡片应展示的事件（任务自身命中 → 全部；仅事件命中 → 仅命中事件） */
+  const getVisibleEvents = (taskId: string): TaskEvent[] => {
+    const all = getEventsByTask(taskId);
+    if (!searchQuery) return all;
+    return getVisibleEventsForSearch(all, !!searchContext.taskSelfMatch.get(taskId), searchQuery, useRegex);
+  };
+
   const filteredTasks = useMemo(() => {
     const expandedTagIds = selectedTags.length > 0
       ? getExpandedTagIds(selectedTags, tags)
@@ -160,11 +173,18 @@ export default function MainPage() {
         }))
       : null;
 
+    const { tagNameById, eventTextByTask } = searchContext;
+
     return tasks.filter(t => !t.deleted).filter(task => {
-      // 搜索匹配（标题 + 发起人 + 执行者）
-      if (!matchesSearch(task.title, searchQuery, useRegex) &&
-          !matchesSearch(task.createdBy || '', searchQuery, useRegex) &&
-          !matchesSearch(task.assignedTo || '', searchQuery, useRegex)) return false;
+      // 联合搜索：任务自身字段 OR 事件内容命中
+      if (searchQuery) {
+        const taskTagNames = (task.tags || [])
+          .map(tid => tagNameById.get(tid) || '')
+          .join(' ');
+        if (!taskPassesSearch(task, taskTagNames, eventTextByTask.get(task.id) || '', searchQuery, useRegex)) {
+          return false;
+        }
+      }
       // 人员筛选
       if (personNames && personNames.size > 0) {
         const taskCreatedBy = task.createdBy || '';
@@ -192,7 +212,7 @@ export default function MainPage() {
       }
       return true;
     });
-  }, [tasks, searchQuery, useRegex, filterStatus, filterPriority, selectedTags, tags, dateFilter, selectedPersons, people]);
+  }, [tasks, searchContext, searchQuery, filterStatus, filterPriority, selectedTags, dateFilter, selectedPersons, people]);
 
   const filteredAndSortedTasks = useMemo(() => {
     const activeFiltered = filteredTasks.filter(t => !t.archived);
@@ -282,7 +302,7 @@ export default function MainPage() {
             <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
               type="text"
-              placeholder={useRegex ? "搜索任务/发起人/执行者 (正则)..." : "搜索任务、发起人、执行者..."}
+              placeholder={useRegex ? "搜索标题/描述/标签/事件 (正则)..." : "搜索标题、描述、标签、事件..."}
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               className={`w-full pl-10 pr-24 py-2 bg-zinc-100 dark:bg-zinc-800 border-0 rounded-xl focus:outline-none focus:ring-2 focus:ring-violet-500 text-zinc-900 dark:text-white placeholder:text-zinc-400 ${
@@ -457,6 +477,8 @@ export default function MainPage() {
               <TimelineView
                 tasks={filteredTasks}
                 onTaskClick={(taskId) => setSelectedTask(taskId)}
+                searchQuery={searchQuery}
+                useRegex={useRegex}
               />
               </motion.div>
             ) : viewMode === 'calendar' ? (
@@ -465,6 +487,8 @@ export default function MainPage() {
                 tasks={filteredTasks}
                 tags={tags}
                 onTaskClick={(taskId) => setSelectedTask(taskId)}
+                searchQuery={searchQuery}
+                useRegex={useRegex}
               />
               </motion.div>
             ) : (
@@ -612,7 +636,7 @@ export default function MainPage() {
                           setEditEvent(evt);
                         }}
                         allTasks={tasks}
-                        taskEvents={getEventsByTask(task.id)}
+                        taskEvents={getVisibleEvents(task.id)}
                         keepTimelineOpen={(editEvent?.taskId ?? (showCreateEventModal ? eventTaskId : null)) === task.id}
                       />
                     ))

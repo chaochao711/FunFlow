@@ -15,11 +15,15 @@ import EventTimeline from './EventTimeline';
 import CreateEventModal from './CreateEventModal';
 import { useEventStore } from '../store/useEventStore';
 import type { TaskEvent } from '../store/useEventStore';
+import { getVisibleEventsForSearch, taskSelfMatchesSearch } from '../utils/searchUtils';
 
 interface CalendarViewProps {
   tasks: Task[];
   tags: Tag[];
   onTaskClick: (taskId: string) => void;
+  /** 联合筛选：搜索词命中事件时，面板只展示相关事件 */
+  searchQuery?: string;
+  useRegex?: boolean;
 }
 
 type ViewMode = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay';
@@ -42,7 +46,7 @@ const statusConfig: Record<string, { label: string; color: string }> = {
   completed: { label: '已完成', color: 'text-green-600 bg-green-100 dark:bg-green-900/30' },
 };
 
-export default function CalendarView({ tasks, tags, onTaskClick }: CalendarViewProps) {
+export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '', useRegex = false }: CalendarViewProps) {
   const calendarRef = useRef<FullCalendar>(null);
   const [currentView, setCurrentView] = useState<ViewMode>('dayGridMonth');
   const { updateTask } = useTaskStore();
@@ -302,8 +306,17 @@ export default function CalendarView({ tasks, tags, onTaskClick }: CalendarViewP
     />
   ), [currentView, calendarEvents, handleEventClick, handleDateSelect, handleEventDrop, handleEventResize, handleEventMouseEnter, handleEventMouseLeave, handleDatesSet, getTagDisplay]);
 
+  // 联合筛选：面板展示的事件（任务自身命中 → 全部；仅事件命中 → 仅命中事件）
+  const getPanelVisibleEvents = useCallback((task: Task): TaskEvent[] => {
+    const all = getEventsByTask(task.id);
+    if (!searchQuery) return all;
+    const tagNames = (task.tags || []).map(tid => tags.find(t => t.id === tid)?.name || '').join(' ');
+    const selfMatched = taskSelfMatchesSearch(task, tagNames, searchQuery, useRegex);
+    return getVisibleEventsForSearch(all, selfMatched, searchQuery, useRegex);
+  }, [getEventsByTask, searchQuery, useRegex, tags]);
+
   // 面板定位：根据实际事件数估算高度，优先下方 → 溢出则上翻 → 两侧都溢出则 clamp
-  const panelEventCount = panelTask ? allEvents.filter(e => e.taskId === panelTask.id).length : 0;
+  const panelEventCount = panelTask ? getPanelVisibleEvents(panelTask).length : 0;
   const estimatedPanelH = Math.min(140 + panelEventCount * 36, 400);
   const { left: panelX, top: panelY } = clampPanelPosition(panelPos.x, panelPos.y, 360, estimatedPanelH);
 
@@ -404,7 +417,7 @@ export default function CalendarView({ tasks, tags, onTaskClick }: CalendarViewP
             {/* 事件时间线 */}
             <div className="px-3 pb-3 max-h-[240px] overflow-y-auto">
               <EventTimeline
-                events={getEventsByTask(panelTask.id)}
+                events={getPanelVisibleEvents(panelTask)}
                 tasks={tasks}
                 compact
                 onToggleComplete={(id) => toggleEventComplete(id)}

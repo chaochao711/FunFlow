@@ -9,10 +9,14 @@ import { getTagDisplay, getTagColorClass } from '../utils/tagUtils';
 import { formatRelativeTime, getDateGroupLabel, groupByDate } from '../utils/dateUtils';
 import CreateEventModal from './CreateEventModal';
 import RichTextRenderer from './RichTextRenderer';
+import { taskSelfMatchesSearch, eventMatchesSearch } from '../utils/searchUtils';
 
 interface TimelineViewProps {
   tasks: Task[];
   onTaskClick: (taskId: string) => void;
+  /** 联合筛选：搜索词命中事件时，时间线只展示相关事件 */
+  searchQuery?: string;
+  useRegex?: boolean;
 }
 
 interface Activity {
@@ -48,7 +52,7 @@ const eventTypeIcons: Record<string, React.ReactNode> = {
   milestone: <Flag size={11} className="text-purple-500" />,
 };
 
-export default function TimelineView({ tasks = [], onTaskClick }: TimelineViewProps) {
+export default function TimelineView({ tasks = [], onTaskClick, searchQuery = '', useRegex = false }: TimelineViewProps) {
   const { tags } = useTaskStore();
   const { events, addEvent } = useEventStore();
 
@@ -108,10 +112,26 @@ export default function TimelineView({ tasks = [], onTaskClick }: TimelineViewPr
       }
     }
 
+    // 联合筛选：搜索时计算每个任务自身是否命中（命中 → 展示其全部事件）
+    const tagNameById = new Map(tags.map(tag => [tag.id, tag.name]));
+    const taskSelfMatch = new Map<string, boolean>();
+    if (searchQuery) {
+      for (const t of tasks) {
+        const tagNames = (t.tags || []).map(tid => tagNameById.get(tid) || '').join(' ');
+        taskSelfMatch.set(t.id, taskSelfMatchesSearch(t, tagNames, searchQuery, useRegex));
+      }
+    }
+
     // 事件相关活动
     for (const event of events) {
       const task = tasks.find(t => t.id === event.taskId);
       const taskTitle = task?.title || '(已删除任务)';
+
+      // 搜索过滤：仅展示命中事件；任务自身命中的展示其全部事件
+      if (searchQuery) {
+        const selfMatched = task ? !!taskSelfMatch.get(task.id) : false;
+        if (!selfMatched && !eventMatchesSearch(event, searchQuery, useRegex)) continue;
+      }
 
       // 事件创建
       acts.push({
@@ -160,7 +180,7 @@ export default function TimelineView({ tasks = [], onTaskClick }: TimelineViewPr
     // 按时间倒序排列（最新在前）
     acts.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     return acts;
-  }, [tasks, events]);
+  }, [tasks, events, tags, searchQuery, useRegex]);
 
   // 时间范围过滤
   const filteredActivities = useMemo(() => {
