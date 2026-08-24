@@ -31,9 +31,10 @@ export default function RichTextRenderer({
    * 预处理 HTML：
    * 1. 为没有协议的 href 补齐 https://（避免被浏览器当作相对路径 SPA 内跳转）
    * 2. 为所有 <a> 添加 target="_blank" rel="noopener noreferrer"
+   * 3. 移除空段落（列表退出后遗留的空行不展示）
    */
   const sanitizedHtml = useMemo(() => {
-    return html.replace(
+    const sanitized = html.replace(
       /<a\s+[^>]*?href="([^"]*)"([^>]*)>/gi,
       (_match, href: string, rest: string) => {
         let fixedHref = href;
@@ -50,7 +51,10 @@ export default function RichTextRenderer({
         return `<a href="${fixedHref}"${attrs}>`;
       }
     );
+    return removeEmptyParagraphs(sanitized);
   }, [html]);
+
+  /** 点击处理：链接 → 新标签页 / 图片 → 放大预览 */
 
   /** 点击处理：链接 → 新标签页 / 图片 → 放大预览 */
   const handleClick = useCallback((e: React.MouseEvent) => {
@@ -320,4 +324,27 @@ function ZoomableLightbox({ src, onClose }: { src: string; onClose: () => void }
       />
     </motion.div>
   );
+}
+
+// ===== 工具：移除空段落 =====
+
+/**
+ * 判断段落是否为空：无文本、无图片/链接等有内容元素。
+ * `<p></p>`、`<p>&nbsp;</p>`、`<p><br></p>` 均视为空段落。
+ */
+function isEmptyParagraph(p: Element): boolean {
+  const text = (p.textContent || '').replace(/ /g, '').trim();
+  if (text) return false;
+  // 有实际内容元素（图片/链接/代码等）则不算空
+  return !p.querySelector('img, a, code, strong, em, iframe');
+}
+
+/** 移除所有空段落（列表退出后遗留的空行不展示） */
+function removeEmptyParagraphs(html: string): string {
+  if (!html || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('p').forEach(p => {
+    if (isEmptyParagraph(p)) p.remove();
+  });
+  return doc.body.innerHTML;
 }

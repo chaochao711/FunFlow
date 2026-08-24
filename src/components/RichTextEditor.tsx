@@ -1,6 +1,7 @@
 // src/components/RichTextEditor.tsx — 富文本编辑器（基于 TipTap）
 
 import { useRef } from 'react';
+import { Extension } from '@tiptap/core';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
@@ -11,7 +12,7 @@ import { Color } from '@tiptap/extension-color';
 import {
   Bold, Italic, Strikethrough, List, ListOrdered, Quote,
   Undo, Redo, Link as LinkIcon, Image as ImageIcon,
-  Heading1, Heading2, Palette,
+  Heading1, Heading2, Palette, SeparatorHorizontal,
 } from 'lucide-react';
 
 /** 5 个固定颜色色块 */
@@ -22,6 +23,49 @@ const COLOR_SWATCHES = [
   { value: '#22c55e', label: '绿色' },
   { value: '#3b82f6', label: '蓝色' },
 ];
+
+/** Tab 缩进扩展：列表内缩进/提升子项，普通段落插入缩进（全角空格不折叠） */
+const TabIndent = Extension.create({
+  name: 'tabIndent',
+  addKeyboardShortcuts() {
+    return {
+      Tab: ({ editor }) => {
+        // 列表内：保持 TipTap 默认的缩进列表项行为
+        if (editor.isActive('bulletList') || editor.isActive('orderedList')) {
+          return editor.chain().sinkListItem('listItem').run();
+        }
+        const { state } = editor;
+        const { from, to, empty } = state.selection;
+
+        if (!empty) {
+          // 多选：为选区内每个段落开头插入缩进（从后往前，避免位置偏移）
+          const insertPts: number[] = [];
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (node.type.name === 'paragraph') insertPts.push(pos);
+            return true;
+          });
+          if (insertPts.length > 0) {
+            const tr = state.tr;
+            insertPts.sort((a, b) => b - a); // 逆序插入
+            insertPts.forEach(p => tr.insertText('　　', p));
+            editor.view.dispatch(tr);
+            return true;
+          }
+        }
+        // 单光标：插入两个全角空格作为缩进（半角空格会被 HTML 折叠）
+        editor.chain().insertContent('　　').run();
+        return true;
+      },
+      'Shift-Tab': ({ editor }) => {
+        // 列表内：提升列表项层级
+        if (editor.isActive('bulletList') || editor.isActive('orderedList')) {
+          return editor.chain().liftListItem('listItem').run();
+        }
+        return false;
+      },
+    };
+  },
+});
 
 interface RichTextEditorProps {
   content?: string;
@@ -57,11 +101,19 @@ export default function RichTextEditor({
       Placeholder.configure({ placeholder }),
       TextStyle,
       Color,
+      TabIndent,
     ],
     content,
+    onCreate: ({ editor }) => {
+      // 内联设置（Tailwind JIT 无法扫描模板字符串类名）：
+      // min-height 保底高度；flex 撑满滚动区，使整个编辑框区域都可点击聚焦
+      const dom = editor.view.dom;
+      dom.style.minHeight = minHeight;
+      dom.style.flex = '1 0 auto';
+    },
     editorProps: {
       attributes: {
-        class: `richtext-content focus:outline-none min-h-[${minHeight}] px-3 py-2`,
+        class: 'richtext-content focus:outline-none px-3 py-2',
       },
       handlePaste: (_view, event) => {
         const items = event.clipboardData?.items;
@@ -141,9 +193,9 @@ export default function RichTextEditor({
   const currentColor = editor.getAttributes('textStyle').color || '#7c3aed';
 
   return (
-    <div className={`border border-zinc-200 dark:border-zinc-700 rounded-xl overflow-hidden bg-white dark:bg-zinc-800 ${className}`}>
-      {/* 工具栏 */}
-      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-zinc-100 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 flex-wrap">
+    <div className={`border border-zinc-200 dark:border-zinc-700 rounded-xl overflow-hidden bg-white dark:bg-zinc-800 flex flex-col ${className}`}>
+      {/* 工具栏（固定，不随内容滚动） */}
+      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-zinc-100 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 flex-wrap flex-shrink-0">
         <button
           onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
           className={`p-1.5 rounded transition-colors ${editor.isActive('heading', { level: 1 }) ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-600' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-700'}`}
@@ -239,6 +291,13 @@ export default function RichTextEditor({
         >
           <Quote size={14} />
         </button>
+        <button
+          onClick={() => editor.chain().focus().setHorizontalRule().run()}
+          className="p-1.5 rounded transition-colors text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-700"
+          title="分割线"
+        >
+          <SeparatorHorizontal size={14} />
+        </button>
         <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-600 mx-1" />
         <button
           onClick={addLink}
@@ -273,8 +332,10 @@ export default function RichTextEditor({
         </button>
       </div>
 
-      {/* 编辑区域 */}
-      <EditorContent editor={editor} />
+      {/* 编辑区域（可滚动，工具栏始终可见） */}
+      <div className="flex-1 min-h-0 overflow-y-auto [overscroll-behavior:contain] flex flex-col">
+        <EditorContent editor={editor} />
+      </div>
 
       {/* 隐藏的图片文件选择器 */}
       <input

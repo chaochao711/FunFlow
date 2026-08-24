@@ -121,17 +121,57 @@ body {
   padding-left: 1rem;
 }
 
-/* 有序列表 */
+/* 有序列表 — CSS 计数器实现非连续段落继续编号 */
+/* 规则：文档与 h1/h2 标题重置编号；同章节内所有 ol 共享计数器连续编号 */
+.richtext-content {
+  counter-reset: doclist;
+}
+.richtext-content h1,
+.richtext-content h2 {
+  counter-reset: doclist;
+}
 .richtext-content ol {
-  list-style-type: decimal;
+  list-style-type: none;   /* 隐藏浏览器原生编号，用伪元素生成 */
   padding-left: 1.25rem;
   margin-top: 0.25rem;
   margin-bottom: 0.25rem;
+  counter-reset: none;     /* 不清空全局计数器，保持跨段落连续 */
 }
 .richtext-content.richtext-compact ol {
   margin-top: 0.125rem;
   margin-bottom: 0.125rem;
   padding-left: 1rem;
+}
+.richtext-content ol > li {
+  counter-increment: doclist;
+  display: grid;               /* 编号列 + 内容列，天然同行 */
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5em;           /* 编号与文本固定间距 */
+}
+.richtext-content ol > li::before {
+  content: counter(doclist) ".";
+  grid-column: 1;
+  grid-row: 1;                 /* 编号固定首行，宽度自适应内容 */
+  color: inherit;
+  font-weight: 600;
+}
+/* 内容元素统一放第二列：多段竖排、嵌套列表不串列 */
+.richtext-content ol > li > p,
+.richtext-content ol > li > ul,
+.richtext-content ol > li > ol,
+.richtext-content ol > li > blockquote {
+  grid-column: 2;
+  min-width: 0;
+}
+/* 嵌套列表：独立计数器，从 1 重新开始（嵌套 li 自动继承 grid） */
+.richtext-content ol ol {
+  counter-reset: doclist-sub;
+}
+.richtext-content ol ol > li {
+  counter-increment: doclist-sub;
+}
+.richtext-content ol ol > li::before {
+  content: counter(doclist-sub) ".";
 }
 
 /* 列表项 */

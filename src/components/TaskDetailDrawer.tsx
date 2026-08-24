@@ -136,7 +136,7 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
             <div className="flex-1 overflow-hidden p-4 md:p-6">
               <div className="flex flex-col md:flex-row gap-6 h-full min-h-0">
                 {/* ===== 左栏：编辑字段 ===== */}
-                <div className="flex-1 space-y-4 overflow-y-auto [overscroll-behavior:contain] min-h-0 pr-1">
+                <div className="flex-1 space-y-4 overflow-y-auto [overscroll-behavior:contain] min-h-0 px-1">
                   {/* 标题 */}
                   <div>
                     <label className="text-xs text-zinc-500 dark:text-zinc-400">标题</label>
