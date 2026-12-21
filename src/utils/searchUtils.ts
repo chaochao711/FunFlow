@@ -3,9 +3,16 @@
 import { Task } from '../store/useTaskStore';
 import { TaskEvent } from '../store/useEventStore';
 
-/** 去除富文本 HTML 标签（标签替换为空格，避免词粘连） */
+/** 去除富文本 HTML 标签（标签替换为空格，避免词粘连）。批注文字（data-comment）参与搜索。 */
 export function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, ' ');
+  // 先抽出批注文字（避免被标签剥离时一起删除），去标签后再拼接
+  const comments: string[] = [];
+  const noComments = html.replace(/data-comment="([^"]*)"/gi, (_m, c: string) => {
+    comments.push(c);
+    return '';
+  });
+  const text = noComments.replace(/<[^>]*>/g, ' ');
+  return comments.length > 0 ? `${text} ${comments.join(' ')}` : text;
 }
 
 /** 大小写不敏感匹配；正则模式语法错误时回退为子串匹配 */

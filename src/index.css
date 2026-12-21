@@ -256,3 +256,38 @@ body {
 .dark .richtext-content hr {
   border-color: #3f3f46;
 }
+
+/* ===== 日历任务条两端调节按钮 ===== */
+.calendar-container .resize-btn {
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.55);
+  border: none;
+  cursor: ew-resize;
+  /* 视觉层：不拦截鼠标，让 FullCalendar 原生 resizer 接收拖拽 */
+  pointer-events: none;
+  align-self: center;
+  flex-shrink: 0;
+}
+/* 原生 resizer 视觉隐藏（保留拖拽交互面积），避免与自定义按钮重叠显示 */
+.calendar-container .fc-event-resizer {
+  opacity: 0;
+}
+
+/* ===== 批注标记：琥珀黄底 + 2px 粗下划线（与紫色细下划线链接区分） ===== */
+.richtext-content .annotation {
+  background-color: rgba(245, 158, 11, 0.16); /* amber-500 16% */
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: #f59e0b;             /* amber-500 */
+  text-decoration-skip-ink: none;             /* 下划线贯穿文字，更醒目 */
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: help;
+}
+.dark .richtext-content .annotation {
+  background-color: rgba(245, 158, 11, 0.22);
+  text-decoration-color: #fbbf24;             /* amber-400 */
+}

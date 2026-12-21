@@ -1,14 +1,18 @@
 // src/components/RichTextRenderer.tsx — 富文本只读渲染器（用于事件内容、任务描述等展示场景）
 
 import { useState, useMemo, useCallback, useEffect, useRef, useReducer } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, MessageSquarePlus, Trash2 } from 'lucide-react';
+import { formatRelativeTime } from '../utils/dateUtils';
 
 interface RichTextRendererProps {
   html: string;
   compact?: boolean;
   truncate?: boolean;
   className?: string;
+  /** 批注被编辑/删除后回调新 HTML（未提供时右键菜单不可用） */
+  onContentChange?: (html: string) => void;
 }
 
 /**
@@ -20,8 +24,17 @@ export default function RichTextRenderer({
   compact = false,
   truncate = false,
   className = '',
+  onContentChange,
 }: RichTextRendererProps) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  // 批注悬浮提示 + 右键编辑菜单
+  const [annotationTip, setAnnotationTip] = useState<{
+    x: number; y: number; comment: string; at: string; updated: string;
+  } | null>(null);
+  const [annotationMenu, setAnnotationMenu] = useState<{
+    x: number; y: number; span: HTMLSpanElement;
+  } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const isPlainText = useMemo(() => {
     return !/<[^>]+>/.test(html);
@@ -55,8 +68,6 @@ export default function RichTextRenderer({
   }, [html]);
 
   /** 点击处理：链接 → 新标签页 / 图片 → 放大预览 */
-
-  /** 点击处理：链接 → 新标签页 / 图片 → 放大预览 */
   const handleClick = useCallback((e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
     if (target.tagName === 'IMG') {
@@ -76,6 +87,86 @@ export default function RichTextRenderer({
     }
   }, []);
 
+  /** 悬浮批注 → 显示提示 */
+  const handleMouseOver = useCallback((e: React.MouseEvent) => {
+    const target = (e.target as HTMLElement).closest('.annotation') as HTMLElement | null;
+    if (!target) { setAnnotationTip(null); return; }
+    const rect = target.getBoundingClientRect();
+    const TIP_W = 280;
+    const TIP_H = 76; // tooltip 预估高度
+    const above = rect.top - TIP_H - 8;
+    const below = rect.bottom + 8;
+    setAnnotationTip({
+      x: Math.max(8, Math.min(rect.left + rect.width / 2 - TIP_W / 2, window.innerWidth - TIP_W - 8)),
+      // 下方放不下时翻到上方
+      y: below + TIP_H > window.innerHeight && above >= 8 ? above : Math.min(below, window.innerHeight - TIP_H - 8),
+      comment: target.getAttribute('data-comment') || '',
+      at: target.getAttribute('data-at') || '',
+      updated: target.getAttribute('data-updated') || '',
+    });
+  }, []);
+
+  /** 离开批注 → 隐藏提示 */
+  const handleMouseOut = useCallback((e: React.MouseEvent) => {
+    const related = e.relatedTarget as HTMLElement | null;
+    if (related && (related.closest('.annotation') || related.closest('[data-annotation-ui]'))) return;
+    setAnnotationTip(null);
+  }, []);
+
+  /** 右键批注 → 编辑菜单 */
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    const target = (e.target as HTMLElement).closest('.annotation') as HTMLElement | null;
+    if (!target) return;
+    e.preventDefault();
+    setAnnotationTip(null);
+    if (!onContentChange) return;
+    setAnnotationMenu({ x: e.clientX, y: e.clientY, span: target as HTMLSpanElement });
+  }, [onContentChange]);
+
+  /** 编辑批注文字 */
+  const editAnnotation = useCallback(() => {
+    if (!annotationMenu || !onContentChange) return;
+    const span = annotationMenu.span;
+    const current = span.getAttribute('data-comment') || '';
+    const text = prompt('编辑批注：', current);
+    if (text === null) { setAnnotationMenu(null); return; }
+    if (!text.trim()) {
+      // 清空 → 删除批注
+      span.replaceWith(...Array.from(span.childNodes));
+    } else {
+      const now = new Date().toISOString();
+      span.setAttribute('data-comment', text.trim());
+      if (!span.getAttribute('data-at')) span.setAttribute('data-at', now);
+      span.setAttribute('data-updated', now);
+    }
+    if (containerRef.current) onContentChange(containerRef.current.innerHTML);
+    setAnnotationMenu(null);
+  }, [annotationMenu, onContentChange]);
+
+  /** 删除批注（保留正文） */
+  const deleteAnnotation = useCallback(() => {
+    if (!annotationMenu || !onContentChange) return;
+    const span = annotationMenu.span;
+    span.replaceWith(...Array.from(span.childNodes));
+    if (containerRef.current) onContentChange(containerRef.current.innerHTML);
+    setAnnotationMenu(null);
+  }, [annotationMenu, onContentChange]);
+
+  // 关闭批注菜单（点击外部 / ESC）
+  useEffect(() => {
+    if (!annotationMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('[data-annotation-ui]')) setAnnotationMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAnnotationMenu(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [annotationMenu]);
+
   if (!html) {
     return null;
   }
@@ -94,10 +185,68 @@ export default function RichTextRenderer({
   return (
     <>
       <div
+        ref={containerRef}
         className={`richtext-content ${compact ? 'richtext-compact' : ''} ${truncate ? 'line-clamp-2' : ''} ${className}`}
         dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
         onClick={handleClick}
+        onMouseOver={handleMouseOver}
+        onMouseOut={handleMouseOut}
+        onContextMenu={handleContextMenu}
       />
+
+      {/* 批注悬浮提示（Portal 到 body，摆脱 transformed 祖先的 fixed 定位干扰） */}
+      {annotationTip && createPortal(
+        <div
+          data-annotation-ui
+          className="fixed z-[150] w-[280px] bg-white dark:bg-zinc-800 border border-amber-300 dark:border-amber-700 rounded-xl shadow-xl p-2.5 pointer-events-none"
+          style={{ left: annotationTip.x, top: annotationTip.y }}
+        >
+          <div className="text-sm text-zinc-800 dark:text-zinc-100 whitespace-pre-wrap break-words">
+            {annotationTip.comment}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1.5">
+            批注于 {formatRelativeTime(annotationTip.at).full}
+            {annotationTip.updated && annotationTip.updated !== annotationTip.at && (
+              <span> · 修改于 {formatRelativeTime(annotationTip.updated).full}</span>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* 批注右键编辑菜单 */}
+      {/* 批注右键编辑菜单（Portal 到 body） */}
+      {createPortal(
+        <AnimatePresence>
+          {annotationMenu && (
+            <motion.div
+              data-annotation-ui
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.12 }}
+              className="fixed z-[150] bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl py-1 min-w-[140px]"
+              style={{ left: Math.min(annotationMenu.x, window.innerWidth - 160), top: Math.min(annotationMenu.y, window.innerHeight - 100) }}
+            >
+              <button
+                onClick={editAnnotation}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-left"
+              >
+                <MessageSquarePlus size={14} className="text-amber-500" />
+                编辑批注
+              </button>
+              <button
+                onClick={deleteAnnotation}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 text-left"
+              >
+                <Trash2 size={14} />
+                删除批注
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
 
       {/* 图片灯箱 */}
       <AnimatePresence>

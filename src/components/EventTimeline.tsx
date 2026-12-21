@@ -3,7 +3,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { CheckCircle, Circle, Lightbulb, StickyNote, Flag, Trash2, Edit3, GripVertical } from 'lucide-react';
 import { Task } from '../store/useTaskStore';
-import { TaskEvent } from '../store/useEventStore';
+import { TaskEvent, useEventStore } from '../store/useEventStore';
 import { formatRelativeTime, groupByDate, getDateGroupLabel } from '../utils/dateUtils';
 import RichTextRenderer from './RichTextRenderer';
 
@@ -248,6 +248,9 @@ export default function EventTimeline({
                               html={event.content}
                               compact={compact}
                               className={isDone ? 'text-zinc-400 dark:text-zinc-500' : ''}
+                              onContentChange={(newHtml) => {
+                                useEventStore.getState().updateEvent(event.id, { content: newHtml });
+                              }}
                             />
                           </div>
 

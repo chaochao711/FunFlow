@@ -412,7 +412,15 @@ export default function TaskCard({
 
         {task.description && (
           <div className="mt-2 ml-8">
-            <RichTextRenderer html={task.description} compact truncate className="text-zinc-600 dark:text-zinc-400" />
+            <RichTextRenderer
+              html={task.description}
+              compact
+              truncate
+              className="text-zinc-600 dark:text-zinc-400"
+              onContentChange={(newHtml) => {
+                useTaskStore.getState().updateTask(task.id, { description: newHtml });
+              }}
+            />
           </div>
         )}
 

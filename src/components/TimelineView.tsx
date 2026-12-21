@@ -54,7 +54,7 @@ const eventTypeIcons: Record<string, React.ReactNode> = {
 
 export default function TimelineView({ tasks = [], onTaskClick, searchQuery = '', useRegex = false }: TimelineViewProps) {
   const { tags } = useTaskStore();
-  const { events, addEvent } = useEventStore();
+  const { events, addEvent, updateEvent } = useEventStore();
 
   if (!Array.isArray(tasks)) return null;
 
@@ -451,7 +451,13 @@ export default function TimelineView({ tasks = [], onTaskClick, searchQuery = ''
                               </div>
                               {act.eventContent && (
                                 <div className="mt-1 text-zinc-500 dark:text-zinc-400 max-w-[320px]">
-                                  <RichTextRenderer html={act.eventContent} compact />
+                                  <RichTextRenderer
+                                    html={act.eventContent}
+                                    compact
+                                    onContentChange={act.eventId ? (newHtml) => {
+                                      updateEvent(act.eventId!, { content: newHtml });
+                                    } : undefined}
+                                  />
                                 </div>
                               )}
                             </div>

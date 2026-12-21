@@ -1,6 +1,6 @@
 // src/components/CalendarView.tsx — 日历视图（甘特条 + 可交互悬停面板）
 
-import { useRef, useState, useCallback, useMemo } from 'react';
+import { useRef, useState, useCallback, useMemo, useEffect } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
@@ -16,6 +16,7 @@ import CreateEventModal from './CreateEventModal';
 import { useEventStore } from '../store/useEventStore';
 import type { TaskEvent } from '../store/useEventStore';
 import { getVisibleEventsForSearch, taskSelfMatchesSearch } from '../utils/searchUtils';
+import RichTextRenderer from './RichTextRenderer';
 
 interface CalendarViewProps {
   tasks: Task[];
@@ -27,6 +28,42 @@ interface CalendarViewProps {
 }
 
 type ViewMode = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay';
+
+/**
+ * 面板锚点：悬停分段的位置 + 放置策略。
+ * - x：锚点 X（分段中心）
+ * - bottom / top：下方 / 上方放置的锚点 Y（分段底边 / 顶边）
+ * - left / right：左右侧放置的锚点 X（分段左缘 / 右缘）
+ * - preferAbove：任务条下方还有续行分段时优先上翻，避免面板遮挡任务条
+ */
+interface PanelAnchor {
+  x: number;
+  bottom: number;
+  top: number;
+  left: number;
+  right: number;
+  preferAbove: boolean;
+}
+
+/**
+ * 计算面板锚点：锚定当前悬停分段（多日任务不甩到整条任务底部），
+ * 并检测该任务在悬停分段下方是否还有续行分段。
+ */
+function computePanelAnchor(taskId: string, segEl: HTMLElement): PanelAnchor {
+  const rect = segEl.getBoundingClientRect();
+  const otherSegsBelow = Array.from(document.querySelectorAll(`[data-task-id="${taskId}"]`))
+    .filter(el => el !== segEl)
+    .map(el => el.getBoundingClientRect())
+    .filter(r => r.width > 0 && r.height > 0 && r.top >= rect.bottom - 1);
+  return {
+    x: (rect.left + rect.right) / 2,
+    bottom: rect.bottom,
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    preferAbove: otherSegsBelow.length > 0,
+  };
+}
 
 const statusColors: Record<string, string> = {
   pending: '#f97316',      // orange-500（与任务卡片一致）
@@ -46,6 +83,31 @@ const statusConfig: Record<string, { label: string; color: string }> = {
   completed: { label: '已完成', color: 'text-green-600 bg-green-100 dark:bg-green-900/30' },
 };
 
+// ===== 本地日期工具（避免 UTC 时区偏移） =====
+
+/** 解析 YYYY-MM-DD 为本地日期 */
+function parseLocalDate(s: string): Date {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** 格式化为 YYYY-MM-DD */
+function formatLocalDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 日期偏移 delta 天 */
+function shiftDateStr(s: string, deltaDays: number): string {
+  const d = parseLocalDate(s);
+  d.setDate(d.getDate() + deltaDays);
+  return formatLocalDate(d);
+}
+
+/** 两个 YYYY-MM-DD 之间的天数差（b - a） */
+function daysBetween(a: string, b: string): number {
+  return Math.round((parseLocalDate(b).getTime() - parseLocalDate(a).getTime()) / 86400000);
+}
+
 export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '', useRegex = false }: CalendarViewProps) {
   const calendarRef = useRef<FullCalendar>(null);
   const [currentView, setCurrentView] = useState<ViewMode>('dayGridMonth');
@@ -63,6 +125,8 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
   const pendingSwitchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMouseInPanelRef = useRef(false);
   const isMouseOnEventRef = useRef(false); // 鼠标是否仍在 FullCalendar 事件条上
+  // 面板锚点：悬停分段的位置 + 是否优先上翻（任务条下方有续行时避免遮挡）
+  const panelAnchorRef = useRef<PanelAnchor | null>(null);
 
   const clearTimers = () => {
     if (showTimerRef.current) { clearTimeout(showTimerRef.current); showTimerRef.current = null; }
@@ -73,6 +137,17 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
 
   // ── 事件鼠标进出：悬停 150ms 弹出面板；面板仅在鼠标离开事件条 AND 面板时隐藏 ──
   const handleEventMouseEnter = useCallback((info: any) => {
+    // 鼠标在任务条两端的调节按钮/resizer 区域 → 不弹面板，并收起已弹出的面板
+    const enterEl = info.jsEvent.target as HTMLElement | null;
+    if (enterEl && enterEl.closest('.resize-btn, .fc-event-resizer')) {
+      clearTimers();
+      setShowPanel(false);
+      setPanelTask(null);
+      panelTaskIdRef.current = null;
+      isMouseInPanelRef.current = false;
+      return;
+    }
+
     const task = info.event.extendedProps.task as Task;
     if (!task) return;
 
@@ -92,7 +167,9 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
       return;
     }
 
-    const rect = info.el.getBoundingClientRect();
+    // 面板锚点：悬停分段的位置 + 是否优先上翻（任务条下方有续行时避免遮挡）
+    const anchor = computePanelAnchor(task.id, info.el);
+    panelAnchorRef.current = anchor;
 
     // 当前面板正在显示另一个任务 → 不立即切换，停留 800ms 后才切换
     // 避免鼠标移向面板途中经过其他任务导致面板误切
@@ -107,7 +184,7 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
         panelTaskIdRef.current = null;
         isMouseInPanelRef.current = false;
         showTimerRef.current = setTimeout(() => {
-          setPanelPos({ x: rect.left + rect.width / 2, y: rect.bottom });
+          setPanelPos({ x: anchor.x, y: anchor.bottom });
           setPanelTask(task);
           setShowPanel(true);
           showTimerRef.current = null;
@@ -124,7 +201,7 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
     clearTimers();
     panelTaskIdRef.current = task.id;
     showTimerRef.current = setTimeout(() => {
-      setPanelPos({ x: rect.left + rect.width / 2, y: rect.bottom });
+      setPanelPos({ x: anchor.x, y: anchor.bottom });
       setPanelTask(task);
       setShowPanel(true);
 	        showTimerRef.current = null;
@@ -211,21 +288,49 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
     const taskId = info.event.id;
     const task = tasks.find(t => t.id === taskId);
     if (task?.archived) { info.revert(); return; }
-    const originalStart = task?.createdAt?.split('T')[0];
-    if (originalStart && info.event.startStr.split('T')[0] !== originalStart) {
-      info.revert();
+    if (!task) return;
+
+    // 平移整个任务条：起止日期按同一偏移量移动
+    const oldStart = task.startDate || task.createdAt?.split('T')[0];
+    const newStart = info.event.startStr.split('T')[0];
+    if (!oldStart || oldStart === newStart) return;
+    const delta = daysBetween(oldStart, newStart);
+    if (delta === 0) return;
+
+    const updates: Partial<Task> = { startDate: shiftDateStr(oldStart, delta) };
+    // 有 dueDate 才平移截止日期；缺省时截止日期随开始日期推导（保持原语义）
+    if (task.dueDate) {
+      updates.dueDate = shiftDateStr(task.dueDate, delta);
     }
-  }, [tasks]);
+    updateTask(taskId, updates);
+  }, [tasks, updateTask]);
 
   const handleEventResize = useCallback((info: any) => {
     const taskId = info.event.id;
     const task = tasks.find(t => t.id === taskId);
     if (task?.archived) { info.revert(); return; }
-    const endDate = new Date(info.event.endStr.split('T')[0]);
-    endDate.setDate(endDate.getDate() - 1);
-    const newDueDate = endDate.toISOString().split('T')[0];
-    if (task && task.dueDate !== newDueDate) {
-      updateTask(taskId, { dueDate: newDueDate });
+    if (!task) return;
+
+    const newStart = info.event.startStr.split('T')[0];
+    const oldStart = info.oldEvent.startStr.split('T')[0];
+    const newEnd = info.event.endStr.split('T')[0];
+    const oldEnd = info.oldEvent.endStr.split('T')[0];
+
+    if (newStart !== oldStart) {
+      // 拖左边缘 → 改开始日期
+      const delta = daysBetween(oldStart, newStart);
+      if (delta !== 0) {
+        const taskOldStart = task.startDate || task.createdAt?.split('T')[0];
+        if (taskOldStart) {
+          updateTask(taskId, { startDate: shiftDateStr(taskOldStart, delta) });
+        }
+      }
+    } else if (newEnd !== oldEnd) {
+      // 拖右边缘 → 改截止日期（FullCalendar end 为独占次日，需回退一天）
+      const newDueDate = shiftDateStr(newEnd, -1);
+      if (task.dueDate !== newDueDate) {
+        updateTask(taskId, { dueDate: newDueDate });
+      }
     }
   }, [tasks, updateTask]);
 
@@ -262,8 +367,9 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
       headerToolbar={false}
       initialView={currentView}
       editable={true}
-      eventStartEditable={false}
+      eventStartEditable={true}
       eventDurationEditable={true}
+      eventResizableFromStart={true}
       selectable={true}
       selectMirror={true}
       dayMaxEvents={6}
@@ -292,13 +398,20 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
       eventContent={(eventInfo: any) => {
         const task = eventInfo.event.extendedProps.task as Task;
         const isArchived = eventInfo.event.extendedProps.archived;
+        // isStart/isEnd：该段是否为任务真实起止日（多日任务仅首段/末段为 true，中间段不显示按钮）
+        const isStart = eventInfo.isStart;
+        const isEnd = eventInfo.isEnd;
         return (
-          <div className="flex items-center gap-1 overflow-hidden px-1 py-0.5 rounded text-xs w-full">
+          <div data-task-id={task.id} className="flex items-center gap-1 overflow-hidden px-1 py-0.5 rounded text-xs w-full">
+            {/* 左端调节按钮（视觉层，pointer-events-none 让原生 resizer 接收拖拽） */}
+            {!isArchived && isStart && <span className="resize-btn resize-btn-start flex-shrink-0" title="拖拽调整开始日期" />}
             {isArchived ? <span className="flex-shrink-0">📦</span> : <span className="flex-shrink-0">{priorityConfig[task.priority]?.icon || '📋'}</span>}
             <span className="truncate min-w-0 flex-1">{eventInfo.event.title}</span>
             {task.tags?.length > 0 && (
               <span className="flex-shrink-0 text-[10px] opacity-70 hidden sm:inline">{task.tags.slice(0, 2).map((t: string) => getTagDisplay(t)).filter(Boolean).join('')}</span>
             )}
+            {/* 右端调节按钮 */}
+            {!isArchived && isEnd && <span className="resize-btn resize-btn-end flex-shrink-0" title="拖拽调整截止日期" />}
           </div>
         );
       }}
@@ -318,7 +431,44 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
   // 面板定位：根据实际事件数估算高度，优先下方 → 溢出则上翻 → 两侧都溢出则 clamp
   const panelEventCount = panelTask ? getPanelVisibleEvents(panelTask).length : 0;
   const estimatedPanelH = Math.min(140 + panelEventCount * 36, 400);
-  const { left: panelX, top: panelY } = clampPanelPosition(panelPos.x, panelPos.y, 360, estimatedPanelH);
+  // 面板定位：从单一锚点数据计算，逻辑集中收敛
+  const anchor = panelAnchorRef.current
+    ?? { x: panelPos.x, bottom: panelPos.y, top: panelPos.y, left: panelPos.x, right: panelPos.x, preferAbove: false };
+  const { left: panelX, top: panelY, width: panelW } = clampPanelPosition(
+    anchor.x,
+    anchor.bottom,
+    360,
+    estimatedPanelH,
+    undefined,
+    undefined,
+    anchor.top,
+    anchor.preferAbove,
+    anchor.left,
+    anchor.right,
+  );
+
+  // 面板打开期间跟随滚动：日历/窗口滚动后任务条位置变化，重算锚点防止面板漂移
+  useEffect(() => {
+    if (!showPanel || !panelTask) return;
+    let raf = 0;
+    const refresh = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const segEl = document.querySelector(`[data-task-id="${panelTask.id}"]`) as HTMLElement | null;
+        if (!segEl) return;
+        const a = computePanelAnchor(panelTask.id, segEl);
+        panelAnchorRef.current = a;
+        setPanelPos({ x: a.x, y: a.bottom }); // 触发重渲染，用新几何定位
+      });
+    };
+    window.addEventListener('scroll', refresh, true); // capture 捕获 fc 内部滚动（scroll 不冒泡）
+    window.addEventListener('resize', refresh);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', refresh, true);
+      window.removeEventListener('resize', refresh);
+    };
+  }, [showPanel, panelTask]);
 
   return (
     <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden relative">
@@ -353,8 +503,8 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
             animate={{ opacity: 1, y: 0, scaleY: 1 }}
             exit={{ opacity: 0, y: -12, scaleY: 0.9 }}
             transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-            className="fixed z-[100] w-[360px] bg-white dark:bg-zinc-800 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-700 overflow-hidden max-h-[calc(100vh-16px)]"
-            style={{ left: panelX, top: panelY, transformOrigin: 'top center' }}
+            className="fixed z-[100] bg-white dark:bg-zinc-800 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-700 overflow-hidden max-h-[calc(100vh-16px)]"
+            style={{ left: panelX, top: panelY, width: panelW, transformOrigin: 'top center' }}
             onMouseEnter={handlePanelMouseEnter}
             onMouseLeave={handlePanelMouseLeave}
           >
@@ -387,6 +537,48 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
                 {panelTask.dueDate && <span className="text-xs text-zinc-400">📅 {panelTask.dueDate}</span>}
                 {panelTask.createdBy && <span className="text-xs text-zinc-400">👤 {panelTask.createdBy}</span>}
               </div>
+
+              {/* 快捷起止日期修改 */}
+              <div className="flex items-center gap-1.5 mt-2">
+                <input
+                  type="date"
+                  value={panelTask.startDate || (panelTask.createdAt || '').split('T')[0]}
+                  disabled={panelTask.archived}
+                  onChange={(e) => {
+                    e.stopPropagation();
+                    const v = e.target.value;
+                    updateTask(panelTask.id, { startDate: v || undefined });
+                  }}
+                  className="flex-1 min-w-0 text-xs p-1 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none focus:ring-2 focus:ring-violet-500 disabled:opacity-50"
+                  title="开始日期"
+                />
+                <span className="text-zinc-400 text-xs flex-shrink-0">→</span>
+                <input
+                  type="date"
+                  value={panelTask.dueDate || ''}
+                  disabled={panelTask.archived}
+                  onChange={(e) => {
+                    e.stopPropagation();
+                    const v = e.target.value;
+                    updateTask(panelTask.id, { dueDate: v || undefined });
+                  }}
+                  className="flex-1 min-w-0 text-xs p-1 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none focus:ring-2 focus:ring-violet-500 disabled:opacity-50"
+                  title="截止日期（清空可移除）"
+                />
+              </div>
+
+              {/* 任务描述 */}
+              {panelTask.description && (
+                <div className="mt-2 text-zinc-600 dark:text-zinc-400 max-h-24 overflow-y-auto">
+                  <RichTextRenderer
+                    html={panelTask.description}
+                    compact
+                    onContentChange={(newHtml) => {
+                      updateTask(panelTask.id, { description: newHtml });
+                    }}
+                  />
+                </div>
+              )}
 
               {/* 标签 */}
               {panelTask.tags && panelTask.tags.length > 0 && (
@@ -519,13 +711,19 @@ export function buildCalendarEvents(tasks: Task[]): import('@fullcalendar/core')
 }
 
 /**
- * 计算悬停面板的 fixed 定位坐标，优先下方 → 下方溢出则上翻 → 两侧都溢出则 clamp 到视口内。
+ * 计算悬停面板的 fixed 定位坐标。放置顺序：下方 → 上方 → 右侧 → 左侧
+ * （preferAbove 时上方优先），全部放不下时取四侧剩余空间最大的一侧贴边。
+ * 面板为 fixed 定位（相对视口），不受日历容器裁剪；返回 width 供面板宽度自适应。
  * @param anchorX 锚点 X（事件条中心）
  * @param anchorY 锚点 Y（事件条底边）
  * @param panelW 面板宽度（默认 360）
  * @param estimatedPanelH 面板预估高度（默认 200，用于判断是否溢出）
  * @param viewportW 视口宽度（默认取 window.innerWidth）
  * @param viewportH 视口高度（默认取 window.innerHeight）
+ * @param aboveAnchorY 上翻时的锚点 Y（事件条顶边；缺省 = anchorY）
+ * @param preferAbove 优先上翻（任务条下方有续行分段时，面板放上方避免遮挡）
+ * @param anchorLeft 事件条左缘 X（提供后启用左侧放置）
+ * @param anchorRight 事件条右缘 X（提供后启用右侧放置）
  */
 export function clampPanelPosition(
   anchorX: number,
@@ -534,29 +732,85 @@ export function clampPanelPosition(
   estimatedPanelH: number = 200,
   viewportW?: number,
   viewportH?: number,
-): { left: number; top: number } {
+  aboveAnchorY?: number,
+  preferAbove?: boolean,
+  anchorLeft?: number,
+  anchorRight?: number,
+): { left: number; top: number; width: number } {
   const vw = viewportW ?? (typeof window !== 'undefined' ? window.innerWidth : 1920);
   const vh = viewportH ?? (typeof window !== 'undefined' ? window.innerHeight : 1080);
   const GAP = 4;
   const MARGIN = 8;
+  const MIN_SIDE_W = 200; // 侧放最小可用宽度
 
-  const clampLeft = Math.max(MARGIN, Math.min(anchorX - panelW / 2, vw - panelW - MARGIN * 2));
+  const width = Math.min(panelW, vw - MARGIN * 2);
+  const clampLeft = Math.max(MARGIN, Math.min(anchorX - width / 2, vw - width - MARGIN * 2));
+  const barTop = aboveAnchorY ?? anchorY;
 
-  // 所有路径最终保证 panel 底部不超出视口
-  const clampBottom = (t: number) => Math.min(t, vh - estimatedPanelH - MARGIN);
-
-  // 1) 优先放在事件条下方
+  // 四个放置候选（含剩余空间评估）
   const belowTop = anchorY + GAP;
-  if (belowTop + estimatedPanelH <= vh - MARGIN) {
-    return { left: clampLeft, top: belowTop };
+  const aboveTop = barTop - estimatedPanelH - GAP;
+  const belowFits = belowTop + estimatedPanelH <= vh - MARGIN;
+  const aboveFits = aboveTop >= MARGIN;
+
+  let sideRight: { left: number; top: number; width: number } | null = null;
+  let sideLeft: { left: number; top: number; width: number } | null = null;
+  if (anchorLeft !== undefined && anchorRight !== undefined) {
+    // 右侧：贴条右缘，宽度取可用空间（不足 MIN_SIDE_W 则不作为候选）
+    const rightAvail = vw - MARGIN - (anchorRight + GAP);
+    const rw = Math.min(width, rightAvail);
+    if (rw >= MIN_SIDE_W) {
+      sideRight = {
+        left: anchorRight + GAP,
+        top: Math.max(MARGIN, Math.min(barTop, vh - estimatedPanelH - MARGIN)),
+        width: rw,
+      };
+    }
+    // 左侧：贴条左缘，宽度取可用空间
+    const leftAvail = anchorLeft - GAP - MARGIN;
+    const lw = Math.min(width, leftAvail);
+    if (lw >= MIN_SIDE_W) {
+      sideLeft = {
+        left: anchorLeft - lw - GAP,
+        top: Math.max(MARGIN, Math.min(barTop, vh - estimatedPanelH - MARGIN)),
+        width: lw,
+      };
+    }
   }
 
-  // 2) 下方溢出 → 尝试上翻到事件条上方
-  const aboveTop = anchorY - estimatedPanelH - GAP;
-  if (aboveTop >= MARGIN) {
-    return { left: clampLeft, top: aboveTop };
+  // 按优先级依次尝试
+  const candidates: Array<{ place: { left: number; top: number; width: number } | null; fits: boolean }> =
+    preferAbove
+      ? [
+          { place: aboveFits ? { left: clampLeft, top: aboveTop, width } : null, fits: aboveFits },
+          { place: belowFits ? { left: clampLeft, top: belowTop, width } : null, fits: belowFits },
+          { place: sideRight, fits: !!sideRight },
+          { place: sideLeft, fits: !!sideLeft },
+        ]
+      : [
+          { place: belowFits ? { left: clampLeft, top: belowTop, width } : null, fits: belowFits },
+          { place: aboveFits ? { left: clampLeft, top: aboveTop, width } : null, fits: aboveFits },
+          { place: sideRight, fits: !!sideRight },
+          { place: sideLeft, fits: !!sideLeft },
+        ];
+  for (const c of candidates) {
+    if (c.fits && c.place) return c.place;
   }
 
-  // 3) 两侧都溢出 → 下方显示 + 强制 clamp 到视口内
-  return { left: clampLeft, top: Math.max(MARGIN, clampBottom(belowTop)) };
+  // 全部放不下 → 取四侧剩余空间最大的一侧贴边
+  const belowRoom = Math.max(0, vh - MARGIN - belowTop);
+  const aboveRoom = Math.max(0, aboveTop - MARGIN);
+  const rightRoom = anchorRight !== undefined ? Math.max(0, vw - MARGIN - (anchorRight + GAP)) : 0;
+  const leftRoom = anchorLeft !== undefined ? Math.max(0, anchorLeft - GAP - MARGIN) : 0;
+  const rooms = [
+    { room: belowRoom, place: { left: clampLeft, top: Math.max(MARGIN, vh - MARGIN - estimatedPanelH), width } },
+    { room: aboveRoom, place: { left: clampLeft, top: Math.max(MARGIN, aboveTop), width } },
+    { room: rightRoom, place: sideRight },
+    { room: leftRoom, place: sideLeft },
+  ];
+  let best = rooms[0];
+  for (const r of rooms) {
+    if (r.place && r.room > best.room) best = r;
+  }
+  return best.place ?? { left: clampLeft, top: Math.max(MARGIN, belowTop), width };
 }
