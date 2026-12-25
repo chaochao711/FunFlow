@@ -79,6 +79,8 @@ export default function CreateEventModal({
   const [taskId, setTaskId] = useState(initialTaskId || '');
   const [estimatedTime, setEstimatedTime] = useState('');
   const [openKey, setOpenKey] = useState(0);
+  const [submitError, setSubmitError] = useState('');
+  const wasOpenRef = useRef(false);
 
   // ===== 尺寸调节 =====
   const [size, setSize] = useState(loadSavedSize);
@@ -150,21 +152,27 @@ export default function CreateEventModal({
 
   const isEdit = mode === 'edit' && editEvent;
 
+  // 只在弹窗从关闭变为打开时初始化一次。
+  // 打开期间即使父组件传入的 initialTaskId / defaultType 变化，也不能重置正在编辑的表单
+  // （日历悬停面板在弹窗打开后会关闭，曾导致 initialTaskId 变为空、内容被清空、创建按钮失效）。
   useEffect(() => {
-    if (isOpen) {
-      // 每次打开时递增 key，强制 RichTextEditor 重建，避免残留旧内容
-      setOpenKey(prev => prev + 1);
-      if (isEdit && editEvent) {
-        setType(editEvent.type);
-        setContent(editEvent.content);
-        setTaskId(editEvent.taskId);
-        setEstimatedTime(editEvent.estimatedTime || '');
-      } else {
-        setType(defaultType);
-        setContent('');
-        setTaskId(initialTaskId || '');
-        setEstimatedTime('');
-      }
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) return;
+
+    // 每次打开时递增 key，强制 RichTextEditor 重建，避免残留旧内容
+    setOpenKey(prev => prev + 1);
+    setSubmitError('');
+    if (isEdit && editEvent) {
+      setType(editEvent.type);
+      setContent(editEvent.content);
+      setTaskId(editEvent.taskId);
+      setEstimatedTime(editEvent.estimatedTime || '');
+    } else {
+      setType(defaultType);
+      setContent('');
+      setTaskId(initialTaskId || '');
+      setEstimatedTime('');
     }
   }, [isOpen, isEdit, editEvent, defaultType, initialTaskId]);
 
@@ -175,26 +183,40 @@ export default function CreateEventModal({
   };
 
   const handleSubmit = () => {
-    if (!hasContent(content)) return;
-    if (!taskId) return;
+    setSubmitError('');
+    if (!hasContent(content)) {
+      setSubmitError('请输入事件内容');
+      return;
+    }
+    if (!taskId) {
+      setSubmitError('请选择关联任务');
+      return;
+    }
 
-    if (isEdit && editEvent && onUpdate) {
-      onUpdate(editEvent.id, {
-        type,
-        content: content.trim(),
-        estimatedTime: type === 'completion' ? (estimatedTime.trim() || undefined) : undefined,
-        updatedAt: new Date().toISOString(),
-      });
-    } else {
-      onCreate({
-        taskId,
-        type,
-        content: content.trim(),
-        timestamp: new Date().toISOString(),
-        estimatedTime: type === 'completion' ? (estimatedTime.trim() || undefined) : undefined,
-        updatedAt: new Date().toISOString(),
-        order: 0,
-      });
+    try {
+      if (isEdit && editEvent && onUpdate) {
+        onUpdate(editEvent.id, {
+          type,
+          content: content.trim(),
+          estimatedTime: type === 'completion' ? (estimatedTime.trim() || undefined) : undefined,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        onCreate({
+          taskId,
+          type,
+          content: content.trim(),
+          timestamp: new Date().toISOString(),
+          estimatedTime: type === 'completion' ? (estimatedTime.trim() || undefined) : undefined,
+          updatedAt: new Date().toISOString(),
+          order: 0,
+        });
+      }
+    } catch (err) {
+      // onCreate/onUpdate 抛错时不要吞掉关闭流程：保留弹窗并给出提示
+      console.error('保存事件失败:', err);
+      setSubmitError('保存失败，请重试');
+      return;
     }
 
     onClose();
@@ -204,8 +226,8 @@ export default function CreateEventModal({
     <AnimatePresence>
       {isOpen && (
         <>
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50" onClick={onClose} />
-          <div className="fixed inset-0 flex items-center justify-center z-50 pointer-events-none">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[120]" onClick={onClose} />
+          <div className="fixed inset-0 flex items-center justify-center z-[120] pointer-events-none">
             <motion.div
               ref={modalRef}
               initial={{ scale: 0.9, opacity: 0, y: 20 }}
@@ -287,6 +309,13 @@ export default function CreateEventModal({
                 <p className="text-xs text-zinc-400 mt-4 flex-shrink-0">事件时间以创建时间为准</p>
               )}
 
+              {/* 提交错误 / 校验提示 */}
+              {submitError && (
+                <p className="text-xs text-red-500 mt-3 flex-shrink-0" role="alert">
+                  {submitError}
+                </p>
+              )}
+
               {/* 底部按钮（固定） */}
               <div className="flex gap-3 mt-4 flex-shrink-0">
                 <button onClick={onClose} className="flex-1 py-2 border border-zinc-200 dark:border-zinc-700 rounded-xl">
@@ -294,8 +323,10 @@ export default function CreateEventModal({
                 </button>
                 <button
                   onClick={handleSubmit}
-                  disabled={!hasContent(content) || !taskId}
-                  className="flex-1 py-2 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-xl font-medium hover:opacity-90 transition-all disabled:opacity-50"
+                  aria-disabled={!hasContent(content) || !taskId}
+                  className={`flex-1 py-2 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-xl font-medium hover:opacity-90 transition-all ${
+                    !hasContent(content) || !taskId ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
                 >
                   {isEdit ? '保存' : type === 'completion' ? '创建完成节点' : '创建事件'}
                 </button>

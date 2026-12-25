@@ -19,6 +19,7 @@ import CalendarView from '../components/CalendarView';
 import TimelineView from '../components/TimelineView';
 import UserMenu from '../components/UserMenu';
 import CreateEventModal from '../components/CreateEventModal';
+import { createId } from '../utils/id';
 
 export default function MainPage() {
   const {
@@ -670,7 +671,7 @@ export default function MainPage() {
         onCreate={(eventData) => {
           const now = new Date().toISOString();
           addEvent({
-            id: crypto.randomUUID(),
+            id: createId(),
             ...eventData,
             createdAt: now,
             timestamp: now,

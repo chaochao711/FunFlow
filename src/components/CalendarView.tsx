@@ -9,7 +9,7 @@ import { EventClickArg, DateSelectArg, EventDropArg } from '@fullcalendar/core';
 import { Task, Tag } from '../store/useTaskStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List, Grid3x3, Plus } from 'lucide-react';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List, Grid3x3, Plus, X } from 'lucide-react';
 import { formatDateOnly } from '../utils/dateUtils';
 import EventTimeline from './EventTimeline';
 import CreateEventModal from './CreateEventModal';
@@ -17,6 +17,7 @@ import { useEventStore } from '../store/useEventStore';
 import type { TaskEvent } from '../store/useEventStore';
 import { getVisibleEventsForSearch, taskSelfMatchesSearch } from '../utils/searchUtils';
 import RichTextRenderer from './RichTextRenderer';
+import { createId } from '../utils/id';
 
 interface CalendarViewProps {
   tasks: Task[];
@@ -127,6 +128,8 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
   const isMouseOnEventRef = useRef(false); // 鼠标是否仍在 FullCalendar 事件条上
   // 面板锚点：悬停分段的位置 + 是否优先上翻（任务条下方有续行时避免遮挡）
   const panelAnchorRef = useRef<PanelAnchor | null>(null);
+  // 新建事件弹窗打开期间，阻止面板自动隐藏（面板保持打开，弹窗参数不会随面板关闭而清空）
+  const eventModalOpenRef = useRef(false);
 
   const clearTimers = () => {
     if (showTimerRef.current) { clearTimeout(showTimerRef.current); showTimerRef.current = null; }
@@ -212,6 +215,9 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
   const handleEventMouseLeave = useCallback(() => {
     isMouseOnEventRef.current = false;
 
+    // 新建事件弹窗打开期间不收起面板
+    if (eventModalOpenRef.current) return;
+
     // 鼠标离开事件 → 取消 pending 切换
     if (pendingSwitchRef.current) {
       clearTimeout(pendingSwitchRef.current);
@@ -232,7 +238,7 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
       if (catchTimerRef.current) clearTimeout(catchTimerRef.current);
       catchTimerRef.current = setTimeout(() => {
         catchTimerRef.current = null;
-        if (!isMouseInPanelRef.current && !isMouseOnEventRef.current) {
+        if (!isMouseInPanelRef.current && !isMouseOnEventRef.current && !eventModalOpenRef.current) {
           setShowPanel(false);
           setPanelTask(null);
           panelTaskIdRef.current = null;
@@ -251,8 +257,10 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
 
   const handlePanelMouseLeave = useCallback(() => {
     isMouseInPanelRef.current = false;
+    if (eventModalOpenRef.current) return;
     hideTimerRef.current = setTimeout(() => {
       hideTimerRef.current = null;
+      if (eventModalOpenRef.current) return;
       setShowPanel(false);
       setPanelTask(null);
       panelTaskIdRef.current = null;
@@ -262,6 +270,8 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
   // ========== 事件编辑 ==========
   const [editEventData, setEditEventData] = useState<TaskEvent | null>(null);
   const [showCreateEvent, setShowCreateEvent] = useState(false);
+  // 打开弹窗时快照任务 id：面板之后即使关闭/切换，也不影响本次创建
+  const [createEventTaskId, setCreateEventTaskId] = useState('');
 
   // ========== 日历事件转换（导出供测试） ==========
 
@@ -334,9 +344,17 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
     }
   }, [tasks, updateTask]);
 
-  const handleAddEvent = useCallback(() => {
+  const handleAddEvent = () => {
+    const taskId = panelTask?.id;
+    if (!taskId) return;
+
+    // 清掉可能残留的收起/切换计时，避免弹窗打开期间面板被旧计时器关闭
+    clearTimers();
+
+    eventModalOpenRef.current = true;
+    setCreateEventTaskId(taskId);
     setShowCreateEvent(true);
-  }, []);
+  };
 
   const changeView = (view: ViewMode) => {
     if (calendarRef.current) {
@@ -527,6 +545,20 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
                   <span className={`text-xs px-1.5 py-0.5 rounded-full flex-shrink-0 ${statusConfig[panelTask.status]?.color || ''}`}>
                     {statusConfig[panelTask.status]?.label || '未知'}
                   </span>
+                  <button
+                    onClick={() => {
+                      clearTimers();
+                      isMouseInPanelRef.current = false;
+                      isMouseOnEventRef.current = false;
+                      panelTaskIdRef.current = null;
+                      setShowPanel(false);
+                      setPanelTask(null);
+                    }}
+                    className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors"
+                    title="关闭"
+                  >
+                    <X size={14} className="text-zinc-500" />
+                  </button>
                 </div>
               </div>
 
@@ -626,20 +658,26 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
       {/* ========== 新建/编辑事件弹窗 ========== */}
       <CreateEventModal
         isOpen={showCreateEvent}
-        onClose={() => setShowCreateEvent(false)}
+        onClose={() => {
+          eventModalOpenRef.current = false;
+          setShowCreateEvent(false);
+          setCreateEventTaskId('');
+        }}
         onCreate={(eventData) => {
           const now = new Date().toISOString();
           addEvent({
-            id: Date.now().toString(),
+            id: createId(),
             ...eventData,
             createdAt: now,
             timestamp: now,
             userId: 'local',
           });
+          eventModalOpenRef.current = false;
           setShowCreateEvent(false);
+          setCreateEventTaskId('');
         }}
         defaultType="note"
-        initialTaskId={panelTask?.id || ''}
+        initialTaskId={createEventTaskId}
         taskOptions={tasks.filter(t => !t.archived && !t.deleted).map(t => ({ id: t.id, title: t.title }))}
       />
 

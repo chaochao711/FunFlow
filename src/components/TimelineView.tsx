@@ -10,6 +10,7 @@ import { formatRelativeTime, getDateGroupLabel, groupByDate } from '../utils/dat
 import CreateEventModal from './CreateEventModal';
 import RichTextRenderer from './RichTextRenderer';
 import { taskSelfMatchesSearch, eventMatchesSearch } from '../utils/searchUtils';
+import { createId } from '../utils/id';
 
 interface TimelineViewProps {
   tasks: Task[];
@@ -488,7 +489,7 @@ export default function TimelineView({ tasks = [], onTaskClick, searchQuery = ''
         onCreate={(eventData) => {
           const now = new Date().toISOString();
           addEvent({
-            id: crypto.randomUUID(),
+            id: createId(),
             ...eventData,
             createdAt: now,
             timestamp: now,

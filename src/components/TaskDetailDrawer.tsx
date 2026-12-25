@@ -12,6 +12,7 @@ import CreateEventModal from './CreateEventModal';
 import EventTimeline from './EventTimeline';
 import PersonInput from './PersonInput';
 import RichTextEditor from './RichTextEditor';
+import { createId } from '../utils/id';
 
 interface TaskDetailDrawerProps {
   taskId: string | null;
@@ -438,7 +439,7 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
         onCreate={(eventData) => {
           const now = new Date().toISOString();
           addEvent({
-            id: crypto.randomUUID(),
+            id: createId(),
             ...eventData,
             createdAt: now,
             timestamp: now,
