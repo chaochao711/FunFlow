@@ -556,19 +556,15 @@ export default function TaskCard({
         >
           <div className="border-t border-zinc-100 dark:border-zinc-800" />
           <div className="px-4 pb-3 pt-2">
-            {taskEvents.length === 0 ? (
-              <p className="text-xs text-zinc-400 py-1">暂无事件</p>
-            ) : (
-              <EventTimeline
-                events={taskEvents}
-                tasks={allTasks}
-                compact
-                onToggleComplete={onToggleEventComplete}
-                onEditEvent={onEditEvent}
-                onDeleteEvent={onDeleteEvent}
-                onReorder={handleReorder}
-              />
-            )}
+            <EventTimeline
+              events={taskEvents}
+              tasks={allTasks}
+              compact
+              onToggleComplete={onToggleEventComplete}
+              onEditEvent={onEditEvent}
+              onDeleteEvent={onDeleteEvent}
+              onReorder={handleReorder}
+            />
           </div>
         </motion.div>
       </div>

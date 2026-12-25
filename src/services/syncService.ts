@@ -47,28 +47,48 @@ export function dbTagToApp(item: any): Tag {
   };
 }
 
-// ========== 7 天清理（仅在 loadUserData 时执行一次） ==========
+// ========== 7 天清理（仅在 loadUserData / 任务同步时执行） ==========
 
 export async function purgeExpiredTrash(userId: string): Promise<void> {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - TRASH_RETENTION_DAYS);
 
   try {
-    const { error, count } = await supabase
+    // 先删除过期任务并拿到实际删除的 task_id，再清理它关联的所有事件
+    // （包括未删除事件和任务内的历史事件），避免留下孤儿事件。
+    const { data: deletedTasks, error } = await supabase
       .from('tasks')
-      .delete({ count: 'exact' })
+      .delete()
       .eq('user_id', userId)
       .eq('deleted', true)
-      .lt('deleted_at', cutoff.toISOString());
+      .lt('deleted_at', cutoff.toISOString())
+      .select('task_id');
 
     if (error) {
       console.error('清理过期回收站任务失败:', error);
       return;
     }
 
-    if (count && count > 0) {
-      console.log(`🗑️ 清理 ${count} 个超过 ${TRASH_RETENTION_DAYS} 天的已删除任务`);
+    const taskIds = (deletedTasks || [])
+      .map((t: any) => t.task_id)
+      .filter(Boolean) as string[];
+
+    if (taskIds.length === 0) return;
+
+    const { error: eventError } = await supabase
+      .from('task_events')
+      .delete()
+      .eq('user_id', userId)
+      .in('task_id', taskIds);
+
+    if (eventError) {
+      console.error('清理过期任务的事件失败，残留孤儿事件:', eventError);
+      return;
     }
+
+    console.log(
+      `🗑️ 清理 ${taskIds.length} 个超过 ${TRASH_RETENTION_DAYS} 天的已删除任务及其事件`
+    );
   } catch (err) {
     console.warn('清理过期任务跳过:', err);
   }

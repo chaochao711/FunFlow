@@ -125,6 +125,7 @@ export default function TimelineView({ tasks = [], onTaskClick, searchQuery = ''
 
     // 事件相关活动
     for (const event of events) {
+      if (event.deleted) continue;
       const task = tasks.find(t => t.id === event.taskId);
       const taskTitle = task?.title || '(已删除任务)';
 

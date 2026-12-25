@@ -207,7 +207,6 @@ export const useTaskStore = create<TaskStore>()(
 
       deleteTask: (id) => {
         const now = new Date().toISOString();
-        const { events, setEvents } = useEventStore.getState();
         const state = get();
         const task = state.tasks.find(t => t.id === id);
         if (!task) return;
@@ -216,12 +215,8 @@ export const useTaskStore = create<TaskStore>()(
         const idsToDelete = [id];
         idsToDelete.forEach(tid => useSyncStore.getState().markTaskDirty(tid));
 
-        // 级联删除事件
-        const taskEvents = events.filter(e => e.taskId === id);
-        if (taskEvents.length > 0) {
-          useSyncStore.getState().markEventsDirty(taskEvents.map(e => e.id));
-          setEvents(events.filter(e => e.taskId !== id));
-        }
+        // 级联软删除事件（带 task 来源标记，恢复任务时只恢复这一批）
+        useEventStore.getState().deleteEventsByTask(id);
 
         // 如果任务在组中，从组的 taskIds 中移除
         if (task.groupId) {
@@ -254,6 +249,7 @@ export const useTaskStore = create<TaskStore>()(
 
       restoreTask: (id) => {
         useSyncStore.getState().markTaskDirty(id);
+        useEventStore.getState().restoreEventsByTask(id);
         return set((s) => ({
           tasks: s.tasks.map((t) =>
             t.id === id ? { ...t, deleted: false, archived: true, deletedAt: undefined } : t
@@ -339,6 +335,7 @@ export const useTaskStore = create<TaskStore>()(
 
       restoreToArchive: (id) => {
         useSyncStore.getState().markTaskDirty(id);
+        useEventStore.getState().restoreEventsByTask(id);
 
         return set((state) => ({
           tasks: state.tasks.map((task) =>
@@ -618,15 +615,10 @@ export const useTaskStore = create<TaskStore>()(
         // 级联软删除组内所有任务
         const idsToDelete = group.taskIds;
         idsToDelete.forEach(tid => useSyncStore.getState().markTaskDirty(tid));
-        // 级联删除事件
-        const { events, setEvents } = useEventStore.getState();
-        const affectedEventIds = idsToDelete.flatMap(tid =>
-          events.filter(e => e.taskId === tid).map(e => e.id)
+        // 级联软删除组内任务的事件
+        idsToDelete.forEach(tid =>
+          useEventStore.getState().deleteEventsByTask(tid)
         );
-        if (affectedEventIds.length > 0) {
-          useSyncStore.getState().markEventsDirty(affectedEventIds);
-          setEvents(events.filter(e => !affectedEventIds.includes(e.id)));
-        }
         return set((s) => ({
           taskGroups: s.taskGroups.filter(g => g.id !== id),
           tasks: s.tasks.map((t) =>

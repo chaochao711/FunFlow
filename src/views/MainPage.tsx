@@ -144,6 +144,7 @@ export default function MainPage() {
 
     if (searchQuery) {
       for (const ev of allEvents) {
+        if (ev.deleted) continue;
         eventTextByTask.set(ev.taskId, `${eventTextByTask.get(ev.taskId) || ''} ${stripHtml(ev.content)}`);
       }
       for (const t of tasks) {
@@ -607,7 +608,7 @@ export default function MainPage() {
                         onStatusChange={(status) => {
                           if (status === 'completed') {
                             const incompleteSubs = allEvents.filter(
-                              e => e.taskId === task.id && e.type === 'completion' && !e.completed
+                              e => e.taskId === task.id && e.type === 'completion' && !e.completed && !e.deleted
                             );
                             if (incompleteSubs.length > 0) {
                               if (!confirm(`还有 ${incompleteSubs.length} 个完成节点未完成：\n${incompleteSubs.map(e => `· ${e.content.replace(/<[^>]*>/g, '')}`).join('\n')}\n\n确定要标记为完成吗？`)) {

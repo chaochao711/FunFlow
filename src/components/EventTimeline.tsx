@@ -1,9 +1,11 @@
 // src/components/EventTimeline.tsx — 事件时间线（支持拖拽排序）
 
-import { useState, useCallback, useRef } from 'react';
-import { CheckCircle, Circle, Lightbulb, StickyNote, Flag, Trash2, Edit3, GripVertical } from 'lucide-react';
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { CheckCircle, Circle, Lightbulb, StickyNote, Flag, Trash2, Edit3, GripVertical, X, Loader2 } from 'lucide-react';
 import { Task } from '../store/useTaskStore';
 import { TaskEvent, useEventStore } from '../store/useEventStore';
+import { useEventLoadStore } from '../store/useEventLoadStore';
 import { formatRelativeTime, groupByDate, getDateGroupLabel } from '../utils/dateUtils';
 import RichTextRenderer from './RichTextRenderer';
 
@@ -40,11 +42,20 @@ export default function EventTimeline({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const dragIdRef = useRef<string | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const eventsLoadStatus = useEventLoadStore((s) => s.status);
 
-  // 按类型过滤
-  const filteredEvents = excludeTypes && excludeTypes.length > 0
-    ? events.filter(e => !excludeTypes.includes(e.type))
-    : events;
+  // 删除二次确认 3 秒后自动取消（与任务列表的二次确认一致）
+  useEffect(() => {
+    if (!confirmingDeleteId) return;
+    const timer = setTimeout(() => setConfirmingDeleteId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmingDeleteId]);
+
+  // 按类型过滤（已删除事件不进时间线）
+  const filteredEvents = events.filter(
+    e => !e.deleted && !(excludeTypes && excludeTypes.length > 0 && excludeTypes.includes(e.type))
+  );
 
   // 分组：所有事件按 createdAt 分组，组内按 order 排序
   const dateGroups = groupByDate(filteredEvents, (e) => e.createdAt);
@@ -96,6 +107,21 @@ export default function EventTimeline({
   const enableDrag = !!onReorder;
 
   if (filteredEvents.length === 0) {
+    if (eventsLoadStatus === 'loading') {
+      return (
+        <div className="flex items-center justify-center gap-1.5 py-4 text-xs text-zinc-400">
+          <Loader2 size={12} className="animate-spin" />
+          正在加载事件…
+        </div>
+      );
+    }
+    if (eventsLoadStatus === 'error') {
+      return (
+        <div className="text-center py-4 text-xs text-amber-600 dark:text-amber-400">
+          事件加载失败，当前显示本地缓存
+        </div>
+      );
+    }
     return (
       <div className="text-center py-4 text-xs text-zinc-400">
         暂无事件
@@ -230,13 +256,32 @@ export default function EventTimeline({
                                   <Edit3 size={12} />
                                 </button>
                               )}
-                              {onDeleteEvent && isHovered && (
+                              {onDeleteEvent && (isHovered || confirmingDeleteId === event.id) && (
                                 <button
-                                  onClick={() => onDeleteEvent(event.id)}
-                                  className="p-0.5 text-zinc-400 hover:text-red-500 rounded"
-                                  title="删除事件"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (confirmingDeleteId === event.id) {
+                                      onDeleteEvent(event.id);
+                                      setConfirmingDeleteId(null);
+                                    } else {
+                                      setConfirmingDeleteId(event.id);
+                                    }
+                                  }}
+                                  className={`p-0.5 rounded transition-all ${
+                                    confirmingDeleteId === event.id
+                                      ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                                      : 'text-zinc-400 hover:text-red-500'
+                                  }`}
+                                  title={confirmingDeleteId === event.id ? '点击确认删除' : '删除事件'}
                                 >
-                                  <Trash2 size={12} />
+                                  <motion.div
+                                    key={confirmingDeleteId === event.id ? 'confirm' : 'trash'}
+                                    initial={{ scale: 0.6, rotate: -90 }}
+                                    animate={{ scale: 1, rotate: 0 }}
+                                    transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                                  >
+                                    {confirmingDeleteId === event.id ? <X size={12} /> : <Trash2 size={12} />}
+                                  </motion.div>
                                 </button>
                               )}
                             </span>

@@ -3,11 +3,13 @@
 import { useState } from 'react';
 import { Archive, ArrowLeft, Trash2 } from 'lucide-react';
 import { useTaskStore } from '../store/useTaskStore';
+import { useEventStore, type TaskEvent } from '../store/useEventStore';
 import { groupByTimeBucket, groupEarlierByYearMonth, TIME_BUCKET_LABELS, TIME_BUCKET_ORDER } from '../utils/dateUtils';
 import AppHeader from '../components/AppHeader';
 import Sidebar from '../components/Sidebar';
 import TaskCard from '../components/TaskCard';
 import TaskDetailDrawer from '../components/TaskDetailDrawer';
+import CreateEventModal from '../components/CreateEventModal';
 
 export default function ArchivePage() {
   const {
@@ -23,8 +25,11 @@ export default function ArchivePage() {
     deleteTask,
   } = useTaskStore();
 
+  const { deleteEvent, updateEvent, toggleEventComplete, getEventsByTask } = useEventStore();
+
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
+  const [editEvent, setEditEvent] = useState<TaskEvent | null>(null);
 
   const archivedTasks = tasks.filter(t => t.archived && !t.deleted);
   const trashedTasks = tasks.filter(t => t.deleted);
@@ -100,6 +105,7 @@ export default function ArchivePage() {
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   📌 归档说明：已完成且超过 {archiveSettings.autoArchiveDays} 天的任务会自动归档。
                   归档的任务不计入总任务统计，可在归档中查看、恢复或删除（移至回收站）。
+                  任务的事件保留在任务中；删除的事件会留在任务详情的「历史事件」里，可随时恢复。
                 </p>
               </div>
             </div>
@@ -153,6 +159,12 @@ export default function ArchivePage() {
                                   onDelete={() => handleDeleteFromArchive(task.id)}
                                   onRestore={() => handleRestoreFromArchive(task.id)}
                                   isArchivedView={true}
+                                  taskEvents={getEventsByTask(task.id)}
+                                  allTasks={tasks}
+                                  onDeleteEvent={(eventId) => deleteEvent(eventId)}
+                                  onToggleEventComplete={(eventId) => toggleEventComplete(eventId)}
+                                  onEditEvent={(evt) => setEditEvent(evt)}
+                                  keepTimelineOpen={editEvent?.taskId === task.id}
                                 />
                               ))}
                             </div>
@@ -187,6 +199,12 @@ export default function ArchivePage() {
                                 onDelete={() => handleDeleteFromArchive(task.id)}
                                 onRestore={() => handleRestoreFromArchive(task.id)}
                                 isArchivedView={true}
+                                taskEvents={getEventsByTask(task.id)}
+                                allTasks={tasks}
+                                onDeleteEvent={(eventId) => deleteEvent(eventId)}
+                                onToggleEventComplete={(eventId) => toggleEventComplete(eventId)}
+                                onEditEvent={(evt) => setEditEvent(evt)}
+                                keepTimelineOpen={editEvent?.taskId === task.id}
                               />
                             ))}
                           </div>
@@ -197,9 +215,22 @@ export default function ArchivePage() {
                 })()}
               </div>
             )}
+
           </div>
         </main>
       </div>
+
+      <CreateEventModal
+        isOpen={editEvent !== null}
+        onClose={() => setEditEvent(null)}
+        onCreate={() => {}}
+        onUpdate={(id, updates) => {
+          updateEvent(id, updates);
+          setEditEvent(null);
+        }}
+        mode="edit"
+        editEvent={editEvent}
+      />
 
       <TaskDetailDrawer
         taskId={selectedTaskId}

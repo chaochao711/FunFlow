@@ -5,11 +5,15 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Tag as TagIcon, Calendar, Plus } from 'lucide-react';
 import { useTaskStore, Task, Tag } from '../store/useTaskStore';
 import { useEventStore } from '../store/useEventStore';
+import { useEventLoadStore } from '../store/useEventLoadStore';
 import { getTagDisplay } from '../utils/tagUtils';
 import type { TaskEvent } from '../store/useEventStore';
+import { getTaskEventHistory } from '../utils/eventLifecycle';
 import CreateTagModal from './CreateTagModal';
 import CreateEventModal from './CreateEventModal';
+import ConfirmDialog from './ConfirmDialog';
 import EventTimeline from './EventTimeline';
+import TaskEventHistory from './event-lifecycle/TaskEventHistory';
 import PersonInput from './PersonInput';
 import RichTextEditor from './RichTextEditor';
 import { createId } from '../utils/id';
@@ -22,16 +26,24 @@ interface TaskDetailDrawerProps {
 
 export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDrawerProps) {
   const { tasks, updateTask, addTag } = useTaskStore();
-  const { events, addEvent, updateEvent, deleteEvent, toggleEventComplete, getEventsByTask, reorderEvents } = useEventStore();
+  const {
+    events, addEvent, updateEvent, deleteEvent, restoreEvent, permanentlyDeleteEvent,
+    toggleEventComplete, getEventsByTask, reorderEvents,
+  } = useEventStore();
   const task = tasks.find(t => t.id === taskId);
+  const eventsLoadStatus = useEventLoadStore((s) => s.status);
   const [editData, setEditData] = useState<Partial<Task>>({});
   const [showNewTagForm, setShowNewTagForm] = useState(false);
   const [showCreateEvent, setShowCreateEvent] = useState(false);
   const [editEvent, setEditEvent] = useState<TaskEvent | null>(null);
+  const [eventView, setEventView] = useState<'active' | 'history'>('active');
+  const [pendingPermanentDelete, setPendingPermanentDelete] = useState<TaskEvent | null>(null);
 
   // 切换任务时重置编辑状态 + 锁住背景滚动穿透
   useEffect(() => {
     setEditData({});
+    setEventView('active');
+    setPendingPermanentDelete(null);
     if (taskId) {
       const html = document.documentElement;
       const body = document.body;
@@ -111,6 +123,7 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
   };
 
   return (
+    <>
     <AnimatePresence>
       {taskId && (
         <>
@@ -375,43 +388,73 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
                 <div className="flex-1 flex flex-col min-h-0">
                   {(() => {
                     const taskEvents = getEventsByTask(task.id);
+                    const historyEvents = getTaskEventHistory(events, task.id);
+                    const completionEvents = taskEvents.filter(e => e.type === 'completion');
                     return (
                       <>
                         {/* 固定头部：不参与滚动 */}
                         <div className="flex items-center justify-between mb-4 flex-shrink-0">
-                          <span className="text-sm font-medium text-zinc-900 dark:text-white flex items-center gap-1">
-                            📅 事件
-                            <span className="text-xs text-zinc-400 font-normal">({taskEvents.length})</span>
-                            {taskEvents.filter(e => e.type === 'completion').length > 0 && (
-                              <span className="text-xs text-zinc-400 font-normal">
-                                · 完成 {taskEvents.filter(e => e.completed).length}/{taskEvents.filter(e => e.type === 'completion').length}
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowCreateEvent(true)}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-lg text-xs font-medium hover:opacity-90 transition-all"
-                          >
-                            <Plus size={12} /> 添加事件
-                          </button>
+                          <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setEventView('active')}
+                              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                                eventView === 'active'
+                                  ? 'bg-white dark:bg-zinc-700 text-violet-600 dark:text-violet-400 shadow-sm'
+                                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
+                              }`}
+                            >
+                              📅 事件 ({eventsLoadStatus === 'loading' ? '…' : taskEvents.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEventView('history')}
+                              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                                eventView === 'history'
+                                  ? 'bg-white dark:bg-zinc-700 text-violet-600 dark:text-violet-400 shadow-sm'
+                                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
+                              }`}
+                            >
+                              🗂️ 历史事件 ({eventsLoadStatus === 'loading' ? '…' : historyEvents.length})
+                            </button>
+                          </div>
+                          {eventView === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => setShowCreateEvent(true)}
+                              className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-lg text-xs font-medium hover:opacity-90 transition-all flex-shrink-0"
+                            >
+                              <Plus size={12} /> 添加事件
+                            </button>
+                          )}
                         </div>
-                        {/* 滚动区域：事件列表，日期标题可置顶 */}
+
+                        {eventView === 'active' && completionEvents.length > 0 && (
+                          <div className="text-xs text-zinc-400 mb-2 flex-shrink-0">
+                            完成节点 {completionEvents.filter(e => e.completed).length}/{completionEvents.length}
+                          </div>
+                        )}
+
+                        {/* 滚动区域：事件列表 / 历史事件，日期标题可置顶 */}
                         <div className="flex-1 overflow-y-auto [overscroll-behavior:contain] min-h-0">
-                          {taskEvents.length > 0 ? (
+                          {eventView === 'active' ? (
                             <EventTimeline
                               events={taskEvents}
                               tasks={tasks}
                               onToggleComplete={(id) => toggleEventComplete(id)}
                               onEditEvent={(evt) => setEditEvent(evt)}
-                            onDeleteEvent={(id) => { if (confirm('删除此事件？')) deleteEvent(id); }}
-                            onReorder={(orderedIds) => reorderEvents(task.id, orderedIds)}
-                          />
-                        ) : (
-                          <div className="text-center py-12 text-zinc-400 text-sm">
-                            暂无事件
-                          </div>
-                        )}
+                              onDeleteEvent={(id) => deleteEvent(id)}
+                              onReorder={(orderedIds) => reorderEvents(task.id, orderedIds)}
+                            />
+                          ) : (
+                            <TaskEventHistory
+                              events={historyEvents}
+                              loading={eventsLoadStatus === 'loading'}
+                              loadError={eventsLoadStatus === 'error'}
+                              onRestoreEvent={(id) => restoreEvent(id)}
+                              onRequestPermanentDelete={(evt) => setPendingPermanentDelete(evt)}
+                            />
+                          )}
                         </div>
                       </>
                     );
@@ -464,5 +507,22 @@ export default function TaskDetailDrawer({ taskId, onClose, tags }: TaskDetailDr
         editEvent={editEvent}
       />
     </AnimatePresence>
+
+    <ConfirmDialog
+      isOpen={pendingPermanentDelete !== null}
+      onClose={() => setPendingPermanentDelete(null)}
+      onConfirm={() => {
+        if (pendingPermanentDelete) {
+          permanentlyDeleteEvent(pendingPermanentDelete.id);
+        }
+        setPendingPermanentDelete(null);
+      }}
+      title="彻底删除事件"
+      message="该事件会从本地和云端一起删除，删除后无法恢复。确定要彻底删除吗？"
+      confirmText="彻底删除"
+      cancelText="取消"
+      destructive
+    />
+    </>
   );
 }

@@ -136,7 +136,7 @@ export default function TrashPage() {
               <div className="mt-4 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl">
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   🗑️ 删除的任务在云端保留 {TRASH_RETENTION_DAYS} 天，到期后自动彻底删除。
-                  打开回收站时会自动从云端拉回近期删除的任务。
+                  任务下的活动事件随任务恢复；事件本身删除后会保留在任务详情的「历史事件」中，可随时恢复。
                 </p>
               </div>
             </div>

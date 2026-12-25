@@ -1,4 +1,4 @@
-// src/services/eventSyncService.ts — 事件云同步（硬删除）
+// src/services/eventSyncService.ts — 事件云同步（软删除后保留在任务历史中）
 
 import { supabase } from './supabase';
 import { TaskEvent } from '../store/useEventStore';
@@ -20,6 +20,8 @@ export function dbEventToApp(item: any): TaskEvent {
     estimatedTime: item.estimated_time ?? undefined,
     updatedAt: item.updated_at ?? item.created_at,
     order: item.event_order ?? 0,
+    deleted: item.deleted ?? false,
+    deletedAt: item.deleted_at ?? undefined,
     metadata: item.metadata ?? undefined,
   };
   return ev;
@@ -29,15 +31,17 @@ export function dbEventToApp(item: any): TaskEvent {
 
 export async function syncEventsToCloud(userId: string, events: TaskEvent[]) {
   try {
-    const { dirtyEventIds } = useSyncStore.getState();
-    if (dirtyEventIds.length === 0) return;
+    const { dirtyEventIds, deletedEventIds } = useSyncStore.getState();
+    if (dirtyEventIds.length === 0 && deletedEventIds.length === 0) return;
 
-    const localEventIds = new Set(events.map(e => e.id));
-    const syncedIds: string[] = [];
+    const deletedSet = new Set(deletedEventIds);
+    const syncedDeleteIds: string[] = [];
+    const syncedUpsertIds: string[] = [];
 
-    // 1. 本地硬删除的事件 → 从云端 DELETE
-    const toDelete = dirtyEventIds.filter(id => !localEventIds.has(id));
-    for (const eventId of toDelete) {
+    // 1. 显式登记过删除的事件 → 从云端 DELETE
+    // 注意：不能用“dirty 但本地不存在”推断删除。localStorage 写入失败、
+    // 初始云回填尚未完成时本地数组都可能暂时缺少事件，那样会误删云端数据。
+    for (const eventId of deletedEventIds) {
       const { error } = await supabase
         .from('task_events')
         .delete()
@@ -45,15 +49,15 @@ export async function syncEventsToCloud(userId: string, events: TaskEvent[]) {
         .eq('event_id', eventId);
 
       if (error) {
-        console.warn('同步删除事件失败，保留脏标记:', eventId, error);
+        console.warn('同步删除事件失败，保留删除标记:', eventId, error);
       } else {
-        syncedIds.push(eventId);
+        syncedDeleteIds.push(eventId);
       }
     }
 
-    // 2. 本地存在的事件 → upsert
+    // 2. 本地存在且标脏的事件 → upsert（排除待删除）
     for (const event of events) {
-      if (!dirtyEventIds.includes(event.id)) continue;
+      if (!dirtyEventIds.includes(event.id) || deletedSet.has(event.id)) continue;
 
       const eventData = {
         user_id: userId,
@@ -68,6 +72,8 @@ export async function syncEventsToCloud(userId: string, events: TaskEvent[]) {
         completed_at: event.completedAt ?? null,
         estimated_time: event.estimatedTime ?? null,
         updated_at: event.updatedAt,
+        deleted: event.deleted ?? false,
+        deleted_at: event.deletedAt ?? null,
         metadata: event.metadata ?? null,
       };
 
@@ -78,28 +84,32 @@ export async function syncEventsToCloud(userId: string, events: TaskEvent[]) {
       if (error) {
         console.warn('同步事件失败，保留脏标记:', event.id, error);
       } else {
-        syncedIds.push(event.id);
+        syncedUpsertIds.push(event.id);
       }
     }
 
-    // 逐个确认：只移除成功同步的脏标记
-    if (syncedIds.length > 0) {
-      const remaining = useSyncStore.getState().dirtyEventIds.filter(
-        id => !syncedIds.includes(id)
-      );
-      useSyncStore.setState({ dirtyEventIds: remaining });
+    // 逐个确认：只移除成功同步的标记
+    if (syncedDeleteIds.length > 0 || syncedUpsertIds.length > 0) {
+      useSyncStore.setState((s) => ({
+        dirtyEventIds: s.dirtyEventIds.filter(
+          id => !syncedUpsertIds.includes(id) && !syncedDeleteIds.includes(id)
+        ),
+        deletedEventIds: s.deletedEventIds.filter(
+          id => !syncedDeleteIds.includes(id)
+        ),
+      }));
     }
 
-    if (syncedIds.length > 0) {
-      console.log(`✅ 事件同步完成: 删除 ${toDelete.filter(id => syncedIds.includes(id)).length} 个，更新 ${events.filter(e => syncedIds.includes(e.id)).length} 个`);
+    if (syncedDeleteIds.length > 0 || syncedUpsertIds.length > 0) {
+      console.log(`✅ 事件同步完成: 删除 ${syncedDeleteIds.length} 个，更新 ${syncedUpsertIds.length} 个`);
     }
   } catch (error) {
     console.warn('事件同步跳过:', error);
-    // 异常时保留所有脏标记
+    // 异常时保留所有标记
   }
 }
 
-// ========== 加载（过滤掉云端残留的已删除事件） ==========
+// ========== 加载（包含已删除事件，供任务内历史事件展示） ==========
 
 export async function loadEventsFromCloud(userId: string): Promise<TaskEvent[]> {
   const { data, error } = await supabase
@@ -109,7 +119,5 @@ export async function loadEventsFromCloud(userId: string): Promise<TaskEvent[]> 
 
   if (error) throw error;
 
-  return (data || [])
-    .filter((item: any) => !item.deleted) // 兼容旧版软删除残留数据
-    .map(dbEventToApp);
+  return (data || []).map(dbEventToApp);
 }

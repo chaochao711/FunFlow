@@ -4,6 +4,7 @@
 import { supabase } from './supabase';
 import { useTaskStore, Task, Tag } from '../store/useTaskStore';
 import { useEventStore, TaskEvent } from '../store/useEventStore';
+import { useSyncStore } from '../store/useSyncStore';
 import { dbTaskToApp, dbTagToApp } from './syncService';
 import { dbEventToApp } from './eventSyncService';
 
@@ -120,17 +121,13 @@ export function subscribeToRealtime(userId: string) {
       }
 
       const incoming = dbEventToApp(payload.new);
+      // 本端已登记删除、等待云端确认的事件，忽略残留的 INSERT/UPDATE 回声
+      if (useSyncStore.getState().deletedEventIds.includes(incoming.id)) return;
       const existing = events.find((e) => e.id === incoming.id);
 
-      // 兼容旧版软删除：收到 deleted=true 的 upsert 视为删除信号
-      if ((payload.new as any)?.deleted === true) {
-        if (existing) {
-          setEvents(events.filter((e) => e.id !== incoming.id));
-        }
-        return;
-      }
-
-      // 用 updatedAt 比较避免回环（编辑时 updatedAt 会变）
+      // deleted=true 现在是「进入回收站」的正常状态，事件仍保留在本地供回收站展示，
+      // 只有真正的 DELETE（7 天清理 / 显式永久删除）才从本地移除。
+      // 用 updatedAt 比较避免回环（编辑/软删除时 updatedAt 会变）
       if (existing) {
         const incomingTime = incoming.updatedAt || incoming.createdAt;
         const existingTime = existing.updatedAt || existing.createdAt;

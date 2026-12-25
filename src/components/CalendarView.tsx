@@ -9,7 +9,7 @@ import { EventClickArg, DateSelectArg, EventDropArg } from '@fullcalendar/core';
 import { Task, Tag } from '../store/useTaskStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List, Grid3x3, Plus, X } from 'lucide-react';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List, Grid3x3, Plus, X, Trash2 } from 'lucide-react';
 import { formatDateOnly } from '../utils/dateUtils';
 import EventTimeline from './EventTimeline';
 import CreateEventModal from './CreateEventModal';
@@ -112,13 +112,14 @@ function daysBetween(a: string, b: string): number {
 export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '', useRegex = false }: CalendarViewProps) {
   const calendarRef = useRef<FullCalendar>(null);
   const [currentView, setCurrentView] = useState<ViewMode>('dayGridMonth');
-  const { updateTask } = useTaskStore();
-  const { events: allEvents, getEventsByTask, addEvent, updateEvent, deleteEvent, toggleEventComplete, reorderEvents } = useEventStore();
+  const { updateTask, deleteTask } = useTaskStore();
+  const { getEventsByTask, addEvent, updateEvent, deleteEvent, toggleEventComplete, reorderEvents } = useEventStore();
 
   // ========== 悬浮面板 ==========
   const [panelTask, setPanelTask] = useState<Task | null>(null);
   const [panelPos, setPanelPos] = useState({ x: 0, y: 0 });
   const [showPanel, setShowPanel] = useState(false);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const panelTaskIdRef = useRef<string | null>(null);
@@ -136,6 +137,29 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
     if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
     if (catchTimerRef.current) { clearTimeout(catchTimerRef.current); catchTimerRef.current = null; }
     if (pendingSwitchRef.current) { clearTimeout(pendingSwitchRef.current); pendingSwitchRef.current = null; }
+  };
+
+  // 面板切换 / 关闭时取消未完成的删除确认
+  useEffect(() => {
+    setConfirmingDeleteId(null);
+  }, [panelTask?.id, showPanel]);
+
+  // 删除二次确认 3 秒后自动取消（与任务卡片一致）
+  useEffect(() => {
+    if (!confirmingDeleteId) return;
+    const timer = setTimeout(() => setConfirmingDeleteId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmingDeleteId]);
+
+  const handleDeletePanelTask = (taskId: string) => {
+    deleteTask(taskId);
+    clearTimers();
+    isMouseInPanelRef.current = false;
+    isMouseOnEventRef.current = false;
+    panelTaskIdRef.current = null;
+    setShowPanel(false);
+    setPanelTask(null);
+    setConfirmingDeleteId(null);
   };
 
   // ── 事件鼠标进出：悬停 150ms 弹出面板；面板仅在鼠标离开事件条 AND 面板时隐藏 ──
@@ -530,7 +554,7 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
             <div className="p-3 pb-1">
               <div className="flex items-start justify-between gap-2">
                 <h4 className="font-bold text-zinc-900 dark:text-white text-sm leading-tight break-words flex-1">{panelTask.title}</h4>
-                <div className="flex items-center gap-1 flex-shrink-0">
+                <div className="flex items-start gap-1 flex-shrink-0">
                   <button
                     onClick={() => {
                       setShowPanel(false);
@@ -545,20 +569,46 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
                   <span className={`text-xs px-1.5 py-0.5 rounded-full flex-shrink-0 ${statusConfig[panelTask.status]?.color || ''}`}>
                     {statusConfig[panelTask.status]?.label || '未知'}
                   </span>
-                  <button
-                    onClick={() => {
-                      clearTimers();
-                      isMouseInPanelRef.current = false;
-                      isMouseOnEventRef.current = false;
-                      panelTaskIdRef.current = null;
-                      setShowPanel(false);
-                      setPanelTask(null);
-                    }}
-                    className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors"
-                    title="关闭"
-                  >
-                    <X size={14} className="text-zinc-500" />
-                  </button>
+                  <div className="flex flex-col items-center gap-1">
+                    <button
+                      onClick={() => {
+                        clearTimers();
+                        isMouseInPanelRef.current = false;
+                        isMouseOnEventRef.current = false;
+                        panelTaskIdRef.current = null;
+                        setShowPanel(false);
+                        setPanelTask(null);
+                      }}
+                      className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors"
+                      title="关闭"
+                    >
+                      <X size={14} className="text-zinc-500" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirmingDeleteId === panelTask.id) {
+                          handleDeletePanelTask(panelTask.id);
+                        } else {
+                          setConfirmingDeleteId(panelTask.id);
+                        }
+                      }}
+                      className={`p-1 rounded-lg transition-all ${
+                        confirmingDeleteId === panelTask.id
+                          ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                          : 'text-zinc-400 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-500'
+                      }`}
+                      title={confirmingDeleteId === panelTask.id ? '点击确认删除' : '删除任务（移至回收站）'}
+                    >
+                      <motion.div
+                        key={confirmingDeleteId === panelTask.id ? 'confirm' : 'trash'}
+                        initial={{ scale: 0.6, rotate: -90 }}
+                        animate={{ scale: 1, rotate: 0 }}
+                        transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                      >
+                        {confirmingDeleteId === panelTask.id ? <X size={14} /> : <Trash2 size={14} />}
+                      </motion.div>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -646,7 +696,7 @@ export default function CalendarView({ tasks, tags, onTaskClick, searchQuery = '
                 compact
                 onToggleComplete={(id) => toggleEventComplete(id)}
                 onEditEvent={(evt) => setEditEventData(evt)}
-                onDeleteEvent={(id) => { if (confirm('删除此事件？')) deleteEvent(id); }}
+                onDeleteEvent={(id) => deleteEvent(id)}
                 onReorder={(orderedIds) => reorderEvents(panelTask.id, orderedIds)}
               />
             </div>

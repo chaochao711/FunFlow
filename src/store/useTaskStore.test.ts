@@ -1,6 +1,23 @@
 // src/store/useTaskStore.test.ts
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useTaskStore } from './useTaskStore';
+import { useEventStore, type TaskEvent } from './useEventStore';
+
+function makeEvent(overrides: Partial<TaskEvent> = {}): TaskEvent {
+  return {
+    id: 'e1',
+    taskId: '1',
+    type: 'note',
+    content: '事件内容',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    userId: 'u1',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    order: 0,
+    deleted: false,
+    ...overrides,
+  };
+}
 
 describe('useTaskStore', () => {
   beforeEach(() => {
@@ -77,6 +94,39 @@ describe('useTaskStore', () => {
       const task = useTaskStore.getState().tasks[0];
       expect(task.deleted).toBe(true);
       expect(task.deletedAt).toBeDefined();
+    });
+
+    it('删除任务级联软删除事件，恢复任务只恢复级联删除的事件', () => {
+      useEventStore.setState({
+        events: [
+          makeEvent({ id: 'e1' }),
+          makeEvent({ id: 'e2' }),
+        ],
+      });
+      useTaskStore.getState().addTask({
+        id: '1', title: 'T', priority: 'low', status: 'pending',
+        tags: [], createdAt: '', updatedAt: '', archived: true, deleted: false,
+      });
+
+      // e1 被用户单独删除，e2 随任务删除
+      useEventStore.getState().deleteEvent('e1');
+      useTaskStore.getState().deleteTask('1');
+
+      let events = useEventStore.getState().events;
+      expect(events.find(e => e.id === 'e1')?.metadata?.deletedBy).toBe('event');
+      expect(events.find(e => e.id === 'e2')?.deleted).toBe(true);
+      expect(events.find(e => e.id === 'e2')?.metadata?.deletedBy).toBe('task');
+
+      useTaskStore.getState().restoreTask('1');
+
+      const task = useTaskStore.getState().tasks[0];
+      expect(task.deleted).toBe(false);
+      expect(task.archived).toBe(true);
+
+      events = useEventStore.getState().events;
+      expect(events.find(e => e.id === 'e1')?.deleted).toBe(true);
+      expect(events.find(e => e.id === 'e2')?.deleted).toBe(false);
+      expect(events.find(e => e.id === 'e2')?.deletedAt).toBeUndefined();
     });
   });
 
